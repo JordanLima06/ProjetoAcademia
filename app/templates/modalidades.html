@@ -62,17 +62,60 @@
       <section class="cta" aria-labelledby="titulo-cta">
         <div class="cta-interno">
 
-          <div>
-            <h2 id="titulo-cta">Vamos começar?</h2>
-
-            <p>
-              Faça seu cadastro e dê o primeiro passo na sua jornada.
-            </p>
-          </div>
-
-          <a class="botao" href="{{ url_for('cadastro') }}">
-            Quero me cadastrar
-          </a>
+          {% set mat_status = aluno_matricula_status() if aluno_matricula_status is defined else None %}
+          {% if session.get('user_id') and session.get('user_tipo') == 'aluno' %}
+            {% if mat_status == 'ativa' %}
+            <div>
+              <h2 id="titulo-cta">Sua jornada continua aqui.</h2>
+              <p>
+                Acesse sua área do aluno e acompanhe sua evolução na FightAcademy.
+              </p>
+            </div>
+            <a class="botao" href="{{ url_for('student.painel') }}">
+              Acessar meu painel
+            </a>
+            {% elif mat_status == 'pendente' %}
+            <div>
+              <h2 id="titulo-cta">Acompanhe sua matrícula.</h2>
+              <p>
+                Consulte sua matrícula e finalize sua contratação na FightAcademy.
+              </p>
+            </div>
+            <a class="botao" href="{{ url_for('enrollment.minha_matricula') }}">
+              Acompanhar matrícula
+            </a>
+            {% else %}
+            <div>
+              <h2 id="titulo-cta">Escolha seu plano e comece a treinar.</h2>
+              <p>
+                Confira os planos disponíveis e encontre a melhor opção para sua jornada.
+              </p>
+            </div>
+            <a class="botao" href="{{ url_for('listar_planos') }}">
+              Ver planos
+            </a>
+            {% endif %}
+          {% elif session.get('user_id') %}
+            <div>
+              <h2 id="titulo-cta">Conheça nossos planos.</h2>
+              <p>
+                Confira os planos disponíveis e encontre a melhor opção para seus treinos.
+              </p>
+            </div>
+            <a class="botao" href="{{ url_for('listar_planos') }}">
+              Ver planos
+            </a>
+          {% else %}
+            <div>
+              <h2 id="titulo-cta">Vamos começar?</h2>
+              <p>
+                Faça seu cadastro e dê o primeiro passo na sua jornada.
+              </p>
+            </div>
+            <a class="botao" href="{{ url_for('cadastro') }}">
+              Quero me cadastrar
+            </a>
+          {% endif %}
 
         </div>
       </section>

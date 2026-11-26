@@ -1,5 +1,5 @@
 import logging
-from typing import List, Optional
+from typing import List, Optional, Tuple, Dict, Any
 from datetime import date
 from decimal import Decimal
 from app.models.payment import Pagamento
@@ -16,6 +16,47 @@ class PaymentService:
     - NUNCA marcar pagamentos demonstrativos com status 'pago'.
     - Preservar rigorosamente as formas de pagamento permitidas pela CHECK constraint do PostgreSQL.
     """
+
+    # Fonte única da verdade para as formas de pagamento oferecidas no sistema demonstrativo
+    FORMAS_DEMONSTRATIVAS_OFERTADAS = [
+        {"codigo": "pix", "nome": "PIX (Simulação Instantânea)"},
+        {"codigo": "cartao_credito", "nome": "Cartão de Crédito (Simulação de Parcelas)"},
+        {"codigo": "boleto", "nome": "Boleto Bancário (Simulação)"}
+    ]
+    CODIGOS_FORMAS_OFERTADAS = tuple(f["codigo"] for f in FORMAS_DEMONSTRATIVAS_OFERTADAS)
+
+    @classmethod
+    def listar_formas_demonstrativas(cls) -> List[Dict[str, str]]:
+        """Retorna a lista oficial de formas de pagamento oferecidas no sistema demonstrativo."""
+        return list(cls.FORMAS_DEMONSTRATIVAS_OFERTADAS)
+
+    @classmethod
+    def validar_forma_demonstrativa(cls, forma_pagamento: str) -> bool:
+        """Verifica se a forma de pagamento é uma das formas oferecidas na tela demonstrativa."""
+        return forma_pagamento in cls.CODIGOS_FORMAS_OFERTADAS
+
+    @classmethod
+    def validar_compatibilidade_opcao_forma(cls, opcao: Any, forma_pagamento: str) -> Tuple[bool, str]:
+        """
+        Valida a compatibilidade entre a condição comercial e a forma de pagamento selecionada:
+        - A forma de pagamento deve ser uma das formas demonstrativas oferecidas.
+        - Para opções parceladas (quantidade_parcelas > 1), exige Cartão de Crédito.
+        """
+        if not cls.validar_forma_demonstrativa(forma_pagamento):
+            return (
+                False,
+                f"Forma de pagamento '{forma_pagamento}' não permitida para contratação demonstrativa. "
+                f"Opções disponíveis: {', '.join(cls.CODIGOS_FORMAS_OFERTADAS)}"
+            )
+
+        qtd_parcelas = getattr(opcao, "quantidade_parcelas", None) or 1
+        if qtd_parcelas > 1 and forma_pagamento != "cartao_credito":
+            return (
+                False,
+                "Para opções de pagamento parceladas, a forma de pagamento deve ser Cartão de Crédito."
+            )
+
+        return True, ""
 
     @classmethod
     def validar_forma_pagamento(cls, forma_pagamento: str) -> bool:

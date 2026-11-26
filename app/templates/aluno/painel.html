@@ -257,10 +257,10 @@
                 <div class="stat-card">
                     <div class="small" style="color: var(--muted, #A7B2C5);">Condição Contratada</div>
                     <div class="h4 fw-bold mt-2">
-                        {{ matricula.quantidade_parcelas }}x de R$ {{ "%.2f"|format(matricula.valor_cobranca)|replace(".", ",") }}
+                        {{ matricula.quantidade_parcelas or 1 }}x de R$ {{ "%.2f"|format(matricula.valor_cobranca or 0)|replace(".", ",") }}
                     </div>
                     <div class="small text-muted">
-                        Total: R$ {{ "%.2f"|format(matricula.valor_total_contratado)|replace(".", ",") }}
+                        Total: R$ {{ "%.2f"|format(matricula.valor_total_contratado or 0)|replace(".", ",") }}
                     </div>
                 </div>
             </div>

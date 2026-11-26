@@ -3,13 +3,24 @@
 {% block title %} Home {% endblock %}
 
 {% block content %}
+{% set mat_status = aluno_matricula_status() if aluno_matricula_status is defined else None %}
 
 <section class="hero d-flex align-items-center" id="inicio">
     <img class="hero-image" src="{{ url_for('static', filename='assets/hero.jpeg') }}" alt="Imagem de capa da academia"
         fetchpriority="high">
     <div class="hero-overlay"></div>
     <div class="container hero-content">
-        <p class="eyebrow">Matricule-se agora e mude de vida</p>
+        {% if session.get('user_id') and session.get('user_tipo') == 'aluno' %}
+            {% if mat_status == 'ativa' %}
+            <p class="eyebrow">Bem-vindo(a) de volta aos treinos</p>
+            {% elif mat_status == 'pendente' %}
+            <p class="eyebrow">Finalize sua adesão e comece a treinar</p>
+            {% else %}
+            <p class="eyebrow">Escolha seu plano e comece a treinar</p>
+            {% endif %}
+        {% else %}
+            <p class="eyebrow">Matricule-se agora e mude de vida</p>
+        {% endif %}
 
         <h1>
             Malhar não fica mais fácil,
@@ -17,12 +28,41 @@
         </h1>
 
         <div class="d-flex flex-column flex-sm-row gap-3 mt-4">
-            <a href="{{ url_for('main.aula_experimental') }}" class="btn btn-outline-light btn-lg">
-                Agendar aula experimental
-            </a>
-            <a href="{{ url_for('cadastro') }}" class="btn btn-accent btn-lg">
-                Quero me matricular
-            </a>
+            {% if session.get('user_id') and session.get('user_tipo') == 'aluno' %}
+                {% if mat_status == 'ativa' %}
+                <a href="{{ url_for('student.painel') }}" class="btn btn-accent btn-lg">
+                    Acessar meu painel
+                </a>
+                <a href="{{ url_for('enrollment.minha_matricula') }}" class="btn btn-outline-light btn-lg">
+                    Minha matrícula
+                </a>
+                {% elif mat_status == 'pendente' %}
+                <a href="{{ url_for('student.painel') }}" class="btn btn-accent btn-lg">
+                    Acessar meu painel
+                </a>
+                <a href="{{ url_for('enrollment.minha_matricula') }}" class="btn btn-outline-light btn-lg">
+                    Acompanhar matrícula
+                </a>
+                {% else %}
+                <a href="{{ url_for('listar_planos') }}" class="btn btn-accent btn-lg">
+                    Escolher meu plano
+                </a>
+                <a href="{{ url_for('main.aula_experimental') }}" class="btn btn-outline-light btn-lg">
+                    Agendar aula experimental
+                </a>
+                {% endif %}
+            {% elif session.get('user_id') %}
+                <a href="{{ url_for('listar_planos') }}" class="btn btn-accent btn-lg">
+                    Conhecer os planos
+                </a>
+            {% else %}
+                <a href="{{ url_for('main.aula_experimental') }}" class="btn btn-outline-light btn-lg">
+                    Agendar aula experimental
+                </a>
+                <a href="{{ url_for('cadastro') }}" class="btn btn-accent btn-lg">
+                    Quero me matricular
+                </a>
+            {% endif %}
         </div>
     </div>
 </section>
@@ -111,19 +151,39 @@
                     <h3>{{ plano.nome }}</h3>
 
                     <p class="plan-price">
-                        R$ {{ "%.2f"|format(plano.preco) }}
+                        R$ {{ "%.2f"|format(plano.preco)|replace(".", ",") }}
                         <span>/mês</span>
                     </p>
 
-                    <ul class="plan-benefits">
+                    <ul class="plan-benefits{% if plano.beneficios|length > 1 %} plan-benefits--teaser{% endif %}">
                         {% for beneficio in plano.beneficios %}
-                        <li>{{ beneficio }}</li>
+                        <li{% if loop.index > 1 %} class="benefit-teaser-item"{% endif %}>{{ beneficio }}</li>
                         {% endfor %}
                     </ul>
 
-                    <a href="{{ url_for('listar_planos') }}" class="plan-button">
-                        Ver planos
-                    </a>
+                    {% if session.get('user_id') and session.get('user_tipo') == 'aluno' %}
+                        {% if mat_status == 'ativa' %}
+                        <a href="{{ url_for('student.painel') }}" class="plan-button">
+                            Ver meu painel
+                        </a>
+                        {% elif mat_status == 'pendente' %}
+                        <a href="{{ url_for('enrollment.minha_matricula') }}" class="plan-button">
+                            Acompanhar matrícula
+                        </a>
+                        {% else %}
+                        <a href="{{ url_for('enrollment.contratar', plano_slug=plano.slug) }}" class="plan-button">
+                            Quero este plano
+                        </a>
+                        {% endif %}
+                    {% elif session.get('user_id') %}
+                        <a href="{{ url_for('listar_planos') }}" class="plan-button">
+                            Ver planos
+                        </a>
+                    {% else %}
+                        <a href="{{ url_for('auth.cadastro', plano=plano.slug) }}" class="plan-button">
+                            Quero este plano
+                        </a>
+                    {% endif %}
                 </article>
             </div>
             {% endfor %}
@@ -141,10 +201,37 @@
 
 <section class="cta-section text-center">
     <div class="container">
-        <h2>Seu próximo passo começa aqui.</h2>
-        <a href="{{ url_for('cadastro') }}" class="btn btn-light btn-lg mt-3">
-            Comece agora
-        </a>
+        {% if session.get('user_id') and session.get('user_tipo') == 'aluno' %}
+            {% if mat_status == 'ativa' %}
+            <h2>Sua jornada continua aqui.</h2>
+            <p class="text-secondary mt-2 mb-0" style="color: #DCE3EF;">Acesse sua área do aluno e acompanhe sua evolução na FightAcademy.</p>
+            <a href="{{ url_for('student.painel') }}" class="btn btn-light btn-lg mt-3">
+                Acessar meu painel
+            </a>
+            {% elif mat_status == 'pendente' %}
+            <h2>Sua matrícula está quase pronta.</h2>
+            <p class="text-secondary mt-2 mb-0" style="color: #DCE3EF;">Consulte sua matrícula e acompanhe o status de pagamento.</p>
+            <a href="{{ url_for('enrollment.minha_matricula') }}" class="btn btn-light btn-lg mt-3">
+                Acompanhar matrícula
+            </a>
+            {% else %}
+            <h2>Escolha seu plano e comece a treinar.</h2>
+            <p class="text-secondary mt-2 mb-0" style="color: #DCE3EF;">Confira os planos disponíveis e encontre a melhor opção para sua jornada.</p>
+            <a href="{{ url_for('listar_planos') }}" class="btn btn-light btn-lg mt-3">
+                Ver planos
+            </a>
+            {% endif %}
+        {% elif session.get('user_id') %}
+            <h2>Conheça nossos planos e treinos.</h2>
+            <a href="{{ url_for('listar_planos') }}" class="btn btn-light btn-lg mt-3">
+                Ver planos
+            </a>
+        {% else %}
+            <h2>Seu próximo passo começa aqui.</h2>
+            <a href="{{ url_for('cadastro') }}" class="btn btn-light btn-lg mt-3">
+                Comece agora
+            </a>
+        {% endif %}
     </div>
 </section>
 {% endblock %}

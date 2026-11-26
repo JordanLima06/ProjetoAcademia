@@ -24,6 +24,8 @@ def painel():
         flash("Perfil de aluno não localizado.", "danger")
         return redirect(url_for("main.home"))
 
+    g._navbar_matricula_status = dados_dashboard["matricula"].status if dados_dashboard.get("matricula") else "sem_matricula"
+
     plano_pendente = None
     if dados_dashboard["matricula"]:
         session.pop("pending_plan_slug", None)

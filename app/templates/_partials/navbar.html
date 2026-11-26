@@ -8,32 +8,66 @@
 
         <div class="collapse navbar-collapse" id="menu">
             <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-3">
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('home') }}">Início</a></li>
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('listar_planos') }}">Planos</a></li>
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('sobre') }}">Sobre nós</a></li>
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('modalidade') }}">Modalidades</a></li>
+                <li class="nav-item">
+                    <a class="nav-link{% if request.endpoint in ('main.home', 'home') %} active{% endif %}" href="{{ url_for('home') }}"{% if request.endpoint in ('main.home', 'home') %} aria-current="page"{% endif %}>Início</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link{% if request.endpoint in ('main.listar_planos', 'listar_planos') %} active{% endif %}" href="{{ url_for('listar_planos') }}"{% if request.endpoint in ('main.listar_planos', 'listar_planos') %} aria-current="page"{% endif %}>Planos</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link{% if request.endpoint in ('main.modalidade', 'modalidade', 'main.detalhe_modalidade', 'detalhe_modalidade') %} active{% endif %}" href="{{ url_for('modalidade') }}"{% if request.endpoint in ('main.modalidade', 'modalidade', 'main.detalhe_modalidade', 'detalhe_modalidade') %} aria-current="page"{% endif %}>Modalidades</a>
+                </li>
+
                 {% if session.get('user_id') and session.get('user_tipo') == 'aluno' %}
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('student.painel') }}">Meu Painel</a></li>
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('enrollment.minha_matricula') }}">Minha Matrícula</a></li>
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('student.perfil') }}">Meu Perfil</a></li>
-                <li class="nav-item mt-2 mt-lg-0">
-                    <form action="{{ url_for('auth.logout') }}" method="POST" class="d-inline m-0 p-0">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="btn btn-outline-light btn-sm">Sair</button>
-                    </form>
-                </li>
+                    {% set mat_status = aluno_matricula_status() if aluno_matricula_status is defined else None %}
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.endpoint in ('student.painel', 'painel') %} active{% endif %}" href="{{ url_for('student.painel') }}"{% if request.endpoint in ('student.painel', 'painel') %} aria-current="page"{% endif %}>Meu Painel</a>
+                    </li>
+                    {% if mat_status in ('ativa', 'pendente') %}
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.endpoint in ('enrollment.minha_matricula', 'minha_matricula') %} active{% endif %}" href="{{ url_for('enrollment.minha_matricula') }}"{% if request.endpoint in ('enrollment.minha_matricula', 'minha_matricula') %} aria-current="page"{% endif %}>Minha Matrícula</a>
+                    </li>
+                    {% else %}
+                    <li class="nav-item">
+                        {% if session.get('pending_plan_slug') %}
+                        <a class="nav-link{% if request.endpoint in ('enrollment.contratar', 'contratar') %} active{% endif %}" href="{{ url_for('enrollment.contratar', plano_slug=session.get('pending_plan_slug')) }}"{% if request.endpoint in ('enrollment.contratar', 'contratar') %} aria-current="page"{% endif %}>Contratar plano</a>
+                        {% else %}
+                        <a class="nav-link{% if request.endpoint in ('enrollment.contratar', 'contratar') %} active{% endif %}" href="{{ url_for('listar_planos') }}"{% if request.endpoint in ('enrollment.contratar', 'contratar') %} aria-current="page"{% endif %}>Contratar plano</a>
+                        {% endif %}
+                    </li>
+                    {% endif %}
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.endpoint in ('student.perfil', 'perfil', 'student.alterar_senha', 'alterar_senha') %} active{% endif %}" href="{{ url_for('student.perfil') }}"{% if request.endpoint in ('student.perfil', 'perfil', 'student.alterar_senha', 'alterar_senha') %} aria-current="page"{% endif %}>Meu Perfil</a>
+                    </li>
+                    <li class="nav-item mt-2 mt-lg-0">
+                        <form action="{{ url_for('auth.logout') }}" method="POST" class="d-inline m-0 p-0">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-outline-light btn-sm">Sair</button>
+                        </form>
+                    </li>
                 {% elif session.get('user_id') %}
-                <li class="nav-item mt-2 mt-lg-0">
-                    <form action="{{ url_for('auth.logout') }}" method="POST" class="d-inline m-0 p-0">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit" class="btn btn-outline-light btn-sm">Sair</button>
-                    </form>
-                </li>
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.endpoint in ('main.sobre', 'sobre') %} active{% endif %}" href="{{ url_for('sobre') }}"{% if request.endpoint in ('main.sobre', 'sobre') %} aria-current="page"{% endif %}>Sobre nós</a>
+                    </li>
+                    <li class="nav-item mt-2 mt-lg-0">
+                        <form action="{{ url_for('auth.logout') }}" method="POST" class="d-inline m-0 p-0">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-outline-light btn-sm">Sair</button>
+                        </form>
+                    </li>
                 {% else %}
-                <li class="nav-item"><a class="nav-link" href="{{ url_for('cadastro') }}">Matricule-se</a></li>
-                <li class="nav-item mt-2 mt-lg-0">
-                    <a class="btn btn-accent" href="{{ url_for('login') }}">Sou aluno</a>
-                </li>
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.endpoint in ('main.aula_experimental', 'aula_experimental') %} active{% endif %}" href="{{ url_for('main.aula_experimental') }}"{% if request.endpoint in ('main.aula_experimental', 'aula_experimental') %} aria-current="page"{% endif %}>Aula experimental</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.endpoint in ('main.sobre', 'sobre') %} active{% endif %}" href="{{ url_for('sobre') }}"{% if request.endpoint in ('main.sobre', 'sobre') %} aria-current="page"{% endif %}>Sobre nós</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link{% if request.endpoint in ('auth.cadastro', 'cadastro') %} active{% endif %}" href="{{ url_for('cadastro') }}"{% if request.endpoint in ('auth.cadastro', 'cadastro') %} aria-current="page"{% endif %}>Matricule-se</a>
+                    </li>
+                    <li class="nav-item mt-2 mt-lg-0">
+                        <a class="btn btn-accent{% if request.endpoint in ('auth.login', 'login') %} active{% endif %}" href="{{ url_for('login') }}"{% if request.endpoint in ('auth.login', 'login') %} aria-current="page"{% endif %}>Sou aluno</a>
+                    </li>
                 {% endif %}
             </ul>
         </div>

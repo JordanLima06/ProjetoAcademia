@@ -480,6 +480,18 @@ section[id] {
   font-weight: 800;
 }
 
+/* Efeito de prévia com desfoque permanente para benefícios subsequentes nos cards da home */
+.plans-section .plan-benefits--teaser {
+  margin: 0 0 32px;
+}
+
+.plans-section .plan-benefits--teaser .benefit-teaser-item {
+  opacity: 0.55;
+  filter: blur(1px);
+  user-select: none;
+  pointer-events: none;
+}
+
 /* Botão de cada plano */
 .plans-section .plan-button {
   display: flex;

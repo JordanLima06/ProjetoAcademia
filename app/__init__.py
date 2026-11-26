@@ -121,4 +121,30 @@ def create_app(config_class=None):
                 raise
         return dict(url_for=smart_url_for)
 
+    # Injeta helper de status da matrícula para renderização inteligente e eficiente da navbar
+    @app.context_processor
+    def inject_navbar_context():
+        def get_aluno_matricula_status():
+            if not session.get("user_id") or session.get("user_tipo") != "aluno":
+                return None
+            if hasattr(g, "_navbar_matricula_status"):
+                return g._navbar_matricula_status
+            try:
+                from app.repositories.user_repository import UserRepository
+                from app.repositories.enrollment_repository import EnrollmentRepository
+                aluno = UserRepository.find_aluno_by_user_id(session["user_id"])
+                if aluno:
+                    mat = EnrollmentRepository.find_current_by_aluno_id(aluno.id)
+                    if mat and mat.status in ("ativa", "pendente"):
+                        g._navbar_matricula_status = mat.status
+                    else:
+                        g._navbar_matricula_status = "sem_matricula"
+                else:
+                    g._navbar_matricula_status = "sem_matricula"
+            except Exception:
+                g._navbar_matricula_status = "sem_matricula"
+            return g._navbar_matricula_status
+
+        return dict(aluno_matricula_status=get_aluno_matricula_status)
+
     return app

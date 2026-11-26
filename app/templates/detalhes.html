@@ -30,9 +30,26 @@
                     <a href="{{ url_for('main.aula_experimental', modalidade=item.slug) }}" class="btn btn-outline-light">
                         Agendar aula experimental
                     </a>
-                    <a href="{{ url_for('auth.cadastro', modalidade=item.slug) }}" class="btn btn-accent">
-                        Se inscreva agora
-                    </a>
+                    {% set mat_status = aluno_matricula_status() if aluno_matricula_status is defined else None %}
+                    {% if session.get('user_id') and session.get('user_tipo') == 'aluno' %}
+                        {% if mat_status in ('ativa', 'pendente') %}
+                        <a href="{{ url_for('student.painel') }}" class="btn btn-accent">
+                            Acessar meu painel
+                        </a>
+                        {% else %}
+                        <a href="{{ url_for('listar_planos') }}" class="btn btn-accent">
+                            Ver planos
+                        </a>
+                        {% endif %}
+                    {% elif session.get('user_id') %}
+                        <a href="{{ url_for('listar_planos') }}" class="btn btn-accent">
+                            Ver planos
+                        </a>
+                    {% else %}
+                        <a href="{{ url_for('auth.cadastro', modalidade=item.slug) }}" class="btn btn-accent">
+                            Se inscreva agora
+                        </a>
+                    {% endif %}
                 </div>
             </div>
         </div>

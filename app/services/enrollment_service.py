@@ -66,7 +66,11 @@ class EnrollmentService:
         if not opcao or not opcao.ativo or (opcao.plano_id is not None and opcao.plano_id != plano.id):
             return False, None, "Opção de pagamento inválida para o plano selecionado."
 
-        # 4. Validação da forma de pagamento perante as constraints do banco
+        # 4. Validação da forma de pagamento e compatibilidade com a condição comercial
+        compativel, msg_incompativel = PaymentService.validar_compatibilidade_opcao_forma(opcao, forma_pagamento)
+        if not compativel:
+            return False, None, msg_incompativel
+
         if not PaymentService.validar_forma_pagamento(forma_pagamento):
             return (
                 False,
@@ -159,9 +163,14 @@ class EnrollmentService:
             )
             return True, matricula_salva, "Matrícula contratada com sucesso em modo demonstrativo!"
 
+        except ValueError as ve:
+            logger.warning(f"Validação de negócio na contratação do aluno {aluno_id}: {ve}")
+            return False, None, str(ve)
         except Exception as e:
             logger.error(f"Erro transacional ao contratar matrícula para aluno {aluno_id}: {e}", exc_info=True)
-            return False, None, f"Falha ao registrar matrícula e pagamentos: {str(e)}"
+            if cls._is_testing():
+                return False, None, f"Falha ao registrar matrícula e pagamentos: {str(e)}"
+            return False, None, "Não foi possível concluir a contratação no momento. Por favor, tente novamente mais tarde."
 
     @classmethod
     def _contratar_em_memoria_teste(
@@ -302,4 +311,6 @@ class EnrollmentService:
             return True, "Matrícula e parcelas pendentes canceladas com sucesso."
         except Exception as e:
             logger.error(f"Erro transacional ao cancelar matrícula {matricula_id}: {e}", exc_info=True)
-            return False, f"Falha ao cancelar matrícula e pagamentos: {str(e)}"
+            if cls._is_testing():
+                return False, f"Falha ao cancelar matrícula e pagamentos: {str(e)}"
+            return False, "Não foi possível cancelar a matrícula no momento. Por favor, tente novamente mais tarde."
