@@ -1,11 +1,14 @@
 import logging
 from datetime import date
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g
+from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash, session, g
 from flask_wtf.csrf import generate_csrf
+from app.config import DEFAULT_DEV_BASE_URL, DEFAULT_PRODUCTION_BASE_URL, normalize_base_url
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService
 from app.services.academy_service import AcademyService
+from app.services.email_service import EmailService
 from app.services.enrollment_service import EnrollmentService
+from app.utils.rate_limit import password_reset_limiter
 
 logger = logging.getLogger(__name__)
 auth_bp = Blueprint("auth", __name__)
@@ -249,44 +252,147 @@ def logout():
     flash("Você saiu da sua conta.", "info")
     return redirect(url_for("main.home"))
 
+def _build_password_reset_link(token: str) -> str:
+    """
+    Constrói a URL canônica de redefinição de senha usando exclusivamente APP_BASE_URL.
+    Nunca utiliza cabeçalhos Host ou X-Forwarded-Host enviados pela requisição.
+    """
+    is_prod = bool(current_app.config.get("IS_PRODUCTION"))
+    base_url = normalize_base_url(
+        current_app.config.get("APP_BASE_URL"),
+        require_https=is_prod,
+    )
+    if not base_url:
+        base_url = DEFAULT_PRODUCTION_BASE_URL if is_prod else DEFAULT_DEV_BASE_URL
+
+    relative_path = url_for("auth.redefinir_senha", token=token, _external=False)
+    return f"{base_url}{relative_path}"
+
+
+def _check_password_reset_rate_limit(email_normalizado: str):
+    """
+    Aplica limitação de taxa best-effort em memória na rota POST /recuperar-senha,
+    antes de qualquer consulta ao banco, evitando vazamento de existência de contas.
+
+    Retorna (permitido: bool, motivo: str, retry_after: int).
+    """
+    if not current_app.config.get("PASSWORD_RESET_RATE_LIMIT_ENABLED", True):
+        return True, "", 0
+
+    window_seconds = int(current_app.config.get("PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS", 900))
+    ip_max = int(current_app.config.get("PASSWORD_RESET_RATE_LIMIT_MAX_REQUESTS", 5))
+    email_max = int(current_app.config.get("PASSWORD_RESET_RATE_LIMIT_EMAIL_MAX_REQUESTS", 3))
+
+    client_ip = (request.remote_addr or "unknown").strip()
+    allowed_ip, retry_ip = password_reset_limiter.check_and_record(
+        f"ip:{client_ip}",
+        max_requests=ip_max,
+        window_seconds=window_seconds,
+    )
+    if not allowed_ip:
+        return False, "ip", retry_ip
+
+    allowed_email, retry_email = password_reset_limiter.check_and_record(
+        f"email:{email_normalizado}",
+        max_requests=email_max,
+        window_seconds=window_seconds,
+    )
+    if not allowed_email:
+        return False, "email", retry_email
+
+    return True, "", 0
+
+
 @auth_bp.route("/recuperar-senha", methods=["POST"])
 def solicitar_recuperacao():
     """
-    Processa a solicitação de recuperação de senha.
-    Documenta a dependência de um serviço de envio de e-mail (SMTP/API)
-    sem registrar tokens nos logs e sem revelar se um e-mail possui cadastro.
+    Processa a solicitação de recuperação de senha e realiza o envio real
+    via API transacional da Brevo quando configurada.
+    Garante resposta estritamente idêntica (anti-enumeração) para todos os
+    cenários quando o serviço está configurado e nunca registra tokens,
+    links completos ou chaves de API nos logs.
     """
     email = (request.form.get("email") or "").strip()
     if not email:
         flash("Informe seu e-mail.", "warning")
         return redirect(url_for("auth.login"))
 
-    sucesso, mensagem, token = AuthService.generate_password_reset_token(email)
+    email_normalizado = email.lower()
 
-    mensagem_generica_servico = (
-        "Se o e-mail informado estiver cadastrado, a recuperação de acesso depende do "
-        "serviço de envio de e-mails, que não está configurado neste servidor. "
-        "Contate o suporte da academia para redefinir seu acesso."
-    )
-
-    if sucesso and token:
-        logger.info(
-            "Evento de recuperação de senha: token assinado gerado com sucesso; "
-            "envio não executado porque o serviço de e-mail não está configurado."
+    permitido, motivo_limite, retry_after = _check_password_reset_rate_limit(email_normalizado)
+    if not permitido:
+        logger.warning(
+            "Evento de recuperação de senha: limite de solicitações excedido (escopo=%s, retry_after=%ss).",
+            motivo_limite,
+            retry_after,
         )
-        flash(mensagem_generica_servico, "warning")
-    elif "temporariamente indisponível" in (mensagem or "").lower():
+        flash(
+            "Muitas solicitações de recuperação de senha em um curto período. "
+            "Aguarde alguns minutos e tente novamente.",
+            "warning",
+        )
+        _ensure_csrf_session_sync()
+        return (
+            render_template("login.html", next_url=""),
+            429,
+            {"Retry-After": str(retry_after)},
+        )
+
+    sucesso, mensagem, token = AuthService.generate_password_reset_token(email_normalizado)
+
+    if "temporariamente indisponível" in (mensagem or "").lower():
         logger.warning(
             "Evento de recuperação de senha: falha temporária ao consultar base de usuários."
         )
         flash(mensagem, "warning")
+        return redirect(url_for("auth.login"))
+
+    if not EmailService.is_configured():
+        mensagem_nao_configurado = (
+            "Se o e-mail informado estiver cadastrado, a recuperação de acesso depende do "
+            "serviço de envio de e-mails, que não está configurado neste servidor. "
+            "Contate o suporte da academia para redefinir seu acesso."
+        )
+        if sucesso and token:
+            logger.info(
+                "Evento de recuperação de senha: token assinado gerado com sucesso; "
+                "envio não executado porque o serviço de e-mail não está configurado."
+            )
+        else:
+            logger.info(
+                "Evento de recuperação de senha: solicitação concluída sem geração de token "
+                "(conta inexistente ou inativa) e serviço de e-mail não configurado."
+            )
+        flash(mensagem_nao_configurado, "warning")
+        return redirect(url_for("auth.login"))
+
+    mensagem_generica_envio = (
+        "Se o e-mail informado estiver cadastrado, enviaremos em instantes as "
+        "instruções para redefinição de senha."
+    )
+
+    if sucesso and token:
+        reset_link = _build_password_reset_link(token)
+        enviado, codigo_erro, _ = EmailService.send_password_reset_email(
+            recipient_email=email_normalizado,
+            reset_link=reset_link,
+        )
+        if enviado:
+            logger.info(
+                "Evento de recuperação de senha: solicitação processada e e-mail enviado via Brevo."
+            )
+        else:
+            logger.error(
+                "Evento de recuperação de senha: falha no envio de e-mail via Brevo (codigo=%s).",
+                codigo_erro,
+            )
     else:
         logger.info(
-            "Evento de recuperação de senha: solicitação concluída sem geração de token "
+            "Evento de recuperação de senha: solicitação concluída sem envio "
             "(conta inexistente ou inativa)."
         )
-        flash(mensagem_generica_servico, "warning")
 
+    flash(mensagem_generica_envio, "info")
     return redirect(url_for("auth.login"))
 
 @auth_bp.route("/redefinir-senha/<token>", methods=["GET", "POST"])

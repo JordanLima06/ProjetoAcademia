@@ -1,12 +1,72 @@
 import os
 from datetime import timedelta
-from typing import Optional, Type
+from typing import List, Optional, Type
+from urllib.parse import urlparse
 
 try:
     from dotenv import load_dotenv
     load_dotenv()
 except ImportError:
     pass
+
+DEFAULT_PRODUCTION_BASE_URL = "https://fightacademy.vercel.app"
+DEFAULT_DEV_BASE_URL = "http://127.0.0.1:5000"
+
+
+def normalize_base_url(raw_url: Optional[str], require_https: bool = False) -> Optional[str]:
+    """
+    Normaliza e valida uma URL base confiável (esquema + host[:porta], sem barra final).
+    Em produção (require_https=True), exige obrigatoriamente HTTPS e domínio válido.
+    """
+    if not raw_url or not isinstance(raw_url, str):
+        return None
+
+    cleaned = raw_url.strip().rstrip("/")
+    if not cleaned:
+        return None
+
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    netloc = (parsed.netloc or "").strip()
+
+    if scheme not in ("http", "https") or not netloc or not parsed.hostname:
+        if require_https:
+            raise RuntimeError(
+                "Configuração inválida para produção: APP_BASE_URL deve ser uma URL HTTPS absoluta válida "
+                "(ex.: https://fightacademy.vercel.app)."
+            )
+        return None
+
+    if require_https and scheme != "https":
+        raise RuntimeError(
+            "Configuração inválida para produção: APP_BASE_URL deve utilizar obrigatoriamente o esquema HTTPS."
+        )
+
+    return f"{scheme}://{netloc}"
+
+
+def resolve_trusted_hosts(
+    base_url: Optional[str],
+    raw_trusted_hosts: Optional[str] = None,
+) -> Optional[List[str]]:
+    """
+    Deriva a lista de TRUSTED_HOSTS a partir da URL canônica e de eventual
+    variável de ambiente TRUSTED_HOSTS separada por vírgula.
+    """
+    hosts: List[str] = []
+
+    if base_url:
+        parsed = urlparse(base_url)
+        if parsed.netloc:
+            hosts.append(parsed.netloc.lower())
+
+    if raw_trusted_hosts:
+        for item in raw_trusted_hosts.split(","):
+            candidate = item.strip().lower()
+            if candidate and candidate not in hosts:
+                hosts.append(candidate)
+
+    return hosts or None
 
 def is_production_mode() -> bool:
     """
@@ -60,11 +120,30 @@ class Config:
     DB_USER = os.getenv("DB_USER", "postgres")
     DB_PASSWORD = os.getenv("DB_PASSWORD", "admin")
 
+    # URL canônica e proteção contra manipulação de Host
+    APP_BASE_URL = normalize_base_url(os.getenv("APP_BASE_URL")) or DEFAULT_DEV_BASE_URL
+    PREFERRED_URL_SCHEME = "http"
+    TRUSTED_HOSTS = None
+
+    # Rate limiting best-effort em memória para recuperação de senha
+    PASSWORD_RESET_RATE_LIMIT_ENABLED = True
+    PASSWORD_RESET_RATE_LIMIT_MAX_REQUESTS = 5
+    PASSWORD_RESET_RATE_LIMIT_EMAIL_MAX_REQUESTS = 3
+    PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS = 900
+
+    # Configurações de envio de e-mail transacional (Brevo)
+    BREVO_API_KEY = os.getenv("Email_Recuperacao") or None
+    BREVO_SENDER_EMAIL = os.getenv("BREVO_SENDER_EMAIL") or None
+    BREVO_SENDER_NAME = os.getenv("BREVO_SENDER_NAME") or None
+    BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+    BREVO_TIMEOUT_SECONDS = 10
+
 class DevelopmentConfig(Config):
     """Configurações para ambiente de desenvolvimento."""
     DEBUG = True
     SESSION_COOKIE_SECURE = False
     IS_PRODUCTION = False
+    TRUSTED_HOSTS = None
 
 class ProductionConfig(Config):
     """Configurações para ambiente de produção (Vercel + Neon)."""
@@ -73,6 +152,38 @@ class ProductionConfig(Config):
     WTF_CSRF_SECRET_KEY = SECRET_KEY
     SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "True").lower() in ("true", "1")
     IS_PRODUCTION = True
+    PREFERRED_URL_SCHEME = "https"
+    APP_BASE_URL = normalize_base_url(
+        os.getenv("APP_BASE_URL") or DEFAULT_PRODUCTION_BASE_URL,
+        require_https=False,
+    ) or DEFAULT_PRODUCTION_BASE_URL
+    TRUSTED_HOSTS = resolve_trusted_hosts(APP_BASE_URL, os.getenv("TRUSTED_HOSTS"))
+
+    @classmethod
+    def resolve_base_url(cls) -> str:
+        """
+        Resolve dinamicamente a URL canônica de produção a partir de APP_BASE_URL,
+        adotando https://fightacademy.vercel.app como padrão confiável e exigindo HTTPS.
+        """
+        raw = os.getenv("APP_BASE_URL")
+        candidate = raw if (raw is not None and raw.strip()) else DEFAULT_PRODUCTION_BASE_URL
+        resolved = normalize_base_url(candidate, require_https=True)
+        if not resolved:
+            raise RuntimeError(
+                "Configuração inválida para produção: APP_BASE_URL deve ser uma URL HTTPS válida."
+            )
+        return resolved
+
+    @classmethod
+    def resolve_trusted_hosts(cls, base_url: Optional[str] = None) -> List[str]:
+        """Resolve a lista de hosts confiáveis para produção a partir de APP_BASE_URL."""
+        effective_base = base_url or cls.resolve_base_url()
+        hosts = resolve_trusted_hosts(effective_base, os.getenv("TRUSTED_HOSTS"))
+        if not hosts:
+            raise RuntimeError(
+                "Configuração inválida para produção: não foi possível determinar TRUSTED_HOSTS."
+            )
+        return hosts
 
     @classmethod
     def validate_secret_key(cls, secret_key: Optional[str] = None) -> str:
@@ -127,6 +238,13 @@ class TestingConfig(Config):
     SESSION_COOKIE_SECURE = False
     WTF_CSRF_ENABLED = True
     IS_PRODUCTION = False
+    APP_BASE_URL = "http://localhost"
+    PREFERRED_URL_SCHEME = "http"
+    TRUSTED_HOSTS = None
+    PASSWORD_RESET_RATE_LIMIT_ENABLED = False
+    BREVO_API_KEY = None
+    BREVO_SENDER_EMAIL = None
+    BREVO_SENDER_NAME = "FightAcademy"
 
 def get_config_class() -> Type[Config]:
     """

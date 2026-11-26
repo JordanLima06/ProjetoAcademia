@@ -1,14 +1,33 @@
 import logging
+import os
+import re
 from urllib.parse import urlparse
 from flask import Flask, url_for, request, session, g, render_template_string, jsonify
 from flask_wtf.csrf import CSRFProtect, CSRFError, generate_csrf
 from werkzeug.routing import BuildError
-from app.config import DevelopmentConfig, ProductionConfig, TestingConfig, get_config_class, is_production_mode
+from app.config import (
+    DEFAULT_DEV_BASE_URL,
+    DevelopmentConfig,
+    ProductionConfig,
+    TestingConfig,
+    get_config_class,
+    is_production_mode,
+    normalize_base_url,
+)
 from app import db
 from app.routes import register_routes
 
 logger = logging.getLogger(__name__)
 csrf = CSRFProtect()
+
+_PASSWORD_RESET_PATH_RE = re.compile(r"^(/redefinir-senha/)([^/?#]+)(.*)$")
+
+
+def _sanitize_log_path(path: str) -> str:
+    """Mascara tokens presentes em rotas /redefinir-senha/<token> antes de registrar logs."""
+    if not path:
+        return ""
+    return _PASSWORD_RESET_PATH_RE.sub(r"\1[REDACTED]\3", path)
 
 _CSRF_ERROR_TEMPLATE = """{% extends "index.html" %}
 {% block title %}Sessão expirada | FightAcademy{% endblock %}
@@ -87,6 +106,19 @@ def create_app(config_class=None):
     ):
         app.config["WTF_CSRF_SECRET_KEY"] = app.config["SECRET_KEY"]
 
+    # Resolve APP_BASE_URL, PREFERRED_URL_SCHEME e TRUSTED_HOSTS conforme ambiente
+    if app.config.get("IS_PRODUCTION") or (is_production_mode() and not app.config.get("TESTING")):
+        prod_base_url = ProductionConfig.resolve_base_url()
+        app.config["APP_BASE_URL"] = prod_base_url
+        app.config["PREFERRED_URL_SCHEME"] = "https"
+        app.config["TRUSTED_HOSTS"] = ProductionConfig.resolve_trusted_hosts(prod_base_url)
+    elif not app.config.get("TESTING"):
+        env_base = normalize_base_url(os.getenv("APP_BASE_URL"))
+        if env_base:
+            app.config["APP_BASE_URL"] = env_base
+        elif not app.config.get("APP_BASE_URL"):
+            app.config["APP_BASE_URL"] = DEFAULT_DEV_BASE_URL
+
     # Suporte a cabeçalhos de proxy reverso (Vercel / HTTPS)
     if app.config.get("IS_PRODUCTION") or is_production_mode():
         from werkzeug.middleware.proxy_fix import ProxyFix
@@ -104,7 +136,7 @@ def create_app(config_class=None):
         logger.warning(
             "Requisição rejeitada pela proteção CSRF (HTTP 400): method=%s path=%s endpoint=%s",
             request.method,
-            request.path,
+            _sanitize_log_path(request.path),
             request.endpoint,
         )
 
@@ -181,6 +213,11 @@ def create_app(config_class=None):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, private"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
+
+        # Evita vazamento do token de redefinição via cabeçalho Referer em links/recursos externos
+        if request.endpoint == "auth.redefinir_senha":
+            response.headers["Referrer-Policy"] = "no-referrer"
+
         return response
 
     # Ciclo de vida e teardown do PostgreSQL
