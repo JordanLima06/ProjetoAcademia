@@ -214,9 +214,10 @@ def create_app(config_class=None):
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
 
-        # Evita vazamento do token de redefinição via cabeçalho Referer em links/recursos externos
+        # Evita vazamento do token de redefinição via Referer para origens externas,
+        # preservando o Referer same-origin exigido por WTF_CSRF_SSL_STRICT em HTTPS
         if request.endpoint == "auth.redefinir_senha":
-            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Referrer-Policy"] = "same-origin"
 
         return response
 

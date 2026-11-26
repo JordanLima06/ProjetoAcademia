@@ -476,13 +476,18 @@ class BrevoPasswordRecoveryTestCase(unittest.TestCase):
         self.assertNotIn("TOKEN_SECRETO_NAO_LOGAR", logs_joined)
 
     # ------------------------------------------------------------------
-    # 6. CABEÇALHO Referrer-Policy: no-referrer EM /redefinir-senha/<token>
+    # 6. CABEÇALHO Referrer-Policy: same-origin + VALIDAÇÃO HTTPS CSRF
     # ------------------------------------------------------------------
 
-    def test_06_header_referrer_policy_no_referrer_nas_paginas_de_redefinicao(self):
+    def test_06_header_referrer_policy_same_origin_e_validacao_referer_https(self):
         """
-        Valida que /redefinir-senha/<token> envia Referrer-Policy: no-referrer
-        preservando cabeçalhos anti-cache, e não altera rotas fora do escopo.
+        Valida que:
+        - /redefinir-senha/<token> envia Referrer-Policy: same-origin preservando anti-cache
+        - Outras rotas (ex.: /login) não são alteradas desnecessariamente
+        - Em produção HTTPS (X-Forwarded-Proto: https) com WTF_CSRF_SSL_STRICT=True:
+          * POST sem Referer é rejeitado com HTTP 400
+          * POST com Referer de domínio externo é rejeitado com HTTP 400
+          * POST com CSRF válido e Referer do mesmo domínio é aceito e atualiza a senha.
         """
         with self.app.app_context():
             ok, _, token = AuthService.generate_password_reset_token(self.user.email)
@@ -491,7 +496,7 @@ class BrevoPasswordRecoveryTestCase(unittest.TestCase):
         # GET /redefinir-senha/<token>
         res_get = self.client.get(f"/redefinir-senha/{token}")
         self.assertEqual(res_get.status_code, 200)
-        self.assertEqual(res_get.headers.get("Referrer-Policy"), "no-referrer")
+        self.assertEqual(res_get.headers.get("Referrer-Policy"), "same-origin")
         self.assertIn("no-store", res_get.headers.get("Cache-Control", ""))
         self.assertEqual(res_get.headers.get("Pragma"), "no-cache")
 
@@ -502,7 +507,7 @@ class BrevoPasswordRecoveryTestCase(unittest.TestCase):
             data={"csrf_token": csrf_token, "senha": "curta", "confirmar": "curta"},
         )
         self.assertEqual(res_post_err.status_code, 400)
-        self.assertEqual(res_post_err.headers.get("Referrer-Policy"), "no-referrer")
+        self.assertEqual(res_post_err.headers.get("Referrer-Policy"), "same-origin")
         self.assertIn("no-store", res_post_err.headers.get("Cache-Control", ""))
 
         # POST /redefinir-senha/<token> com erro CSRF (400)
@@ -511,12 +516,93 @@ class BrevoPasswordRecoveryTestCase(unittest.TestCase):
             data={"senha": "NovaSenhaValida123!", "confirmar": "NovaSenhaValida123!"},
         )
         self.assertEqual(res_csrf_err.status_code, 400)
-        self.assertEqual(res_csrf_err.headers.get("Referrer-Policy"), "no-referrer")
+        self.assertEqual(res_csrf_err.headers.get("Referrer-Policy"), "same-origin")
 
         # Outra página (ex.: /login) preserva comportamento sem sobrescrever desnecessariamente
         res_login = self.client.get("/login")
         self.assertEqual(res_login.status_code, 200)
         self.assertNotIn("Referrer-Policy", res_login.headers)
+
+        # Simulação HTTPS em produção (ProxyFix + X-Forwarded-Proto: https + WTF_CSRF_SSL_STRICT=True)
+        env_prod = {
+            "DATABASE_URL": "postgresql://user:pass@ep-prod.neon.tech/academia?sslmode=require",
+            "SECRET_KEY": "prod-secret-key-fightacademy-9f8e7d6c5b4a3210abcdef",
+            "VERCEL": "1",
+            "APP_BASE_URL": "https://fightacademy.vercel.app",
+        }
+        with patch.dict("os.environ", env_prod, clear=False):
+            app_prod = create_app(ProductionConfig)
+            self.assertTrue(app_prod.config.get("WTF_CSRF_SSL_STRICT", True))
+
+            with app_prod.app_context():
+                with patch.object(UserRepository, "find_by_email", return_value=self.user):
+                    ok_prod, _, token_prod = AuthService.generate_password_reset_token(self.user.email)
+                self.assertTrue(ok_prod)
+
+            client_prod = app_prod.test_client()
+            https_headers = {
+                "Host": "fightacademy.vercel.app",
+                "X-Forwarded-Proto": "https",
+            }
+            reset_path = f"/redefinir-senha/{token_prod}"
+
+            with patch.object(UserRepository, "find_by_id", return_value=self.user):
+                res_get_https = client_prod.get(reset_path, headers=https_headers)
+                self.assertEqual(res_get_https.status_code, 200)
+                self.assertEqual(res_get_https.headers.get("Referrer-Policy"), "same-origin")
+                csrf_https = self._extract_csrf(res_get_https.get_data(as_text=True))
+
+                # 1. Ausência de Referer em HTTPS continua rejeitada (HTTP 400)
+                res_sem_referer = client_prod.post(
+                    reset_path,
+                    data={
+                        "csrf_token": csrf_https,
+                        "senha": "NovaSenhaHttps2026!",
+                        "confirmar": "NovaSenhaHttps2026!",
+                    },
+                    headers=https_headers,
+                    follow_redirects=False,
+                )
+                self.assertEqual(res_sem_referer.status_code, 400)
+
+                # 2. Referer de domínio externo em HTTPS é rejeitado (HTTP 400)
+                res_referer_externo = client_prod.post(
+                    reset_path,
+                    data={
+                        "csrf_token": csrf_https,
+                        "senha": "NovaSenhaHttps2026!",
+                        "confirmar": "NovaSenhaHttps2026!",
+                    },
+                    headers={
+                        **https_headers,
+                        "Referer": "https://evil.attacker.com/redefinir-senha/falso",
+                    },
+                    follow_redirects=False,
+                )
+                self.assertEqual(res_referer_externo.status_code, 400)
+
+                # 3. CSRF válido + Referer do mesmo domínio em HTTPS é aceito (HTTP 302 -> /login)
+                def fake_update_password(user_id, new_hash):
+                    self.user.senha = new_hash
+                    return True
+
+                with patch.object(UserRepository, "update_password", side_effect=fake_update_password):
+                    res_ok_https = client_prod.post(
+                        reset_path,
+                        data={
+                            "csrf_token": csrf_https,
+                            "senha": "NovaSenhaHttps2026!",
+                            "confirmar": "NovaSenhaHttps2026!",
+                        },
+                        headers={
+                            **https_headers,
+                            "Referer": f"https://fightacademy.vercel.app{reset_path}",
+                        },
+                        follow_redirects=False,
+                    )
+                self.assertEqual(res_ok_https.status_code, 302)
+                self.assertIn("/login", res_ok_https.headers.get("Location", ""))
+                self.assertTrue(check_password_hash(self.user.senha, "NovaSenhaHttps2026!"))
 
     # ------------------------------------------------------------------
     # 7. VALIDAÇÃO DE REMETENTES INVÁLIDOS E VARIÁVEIS DE AMBIENTE
