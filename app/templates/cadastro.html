@@ -30,8 +30,8 @@
             {% endif %}
         {% endwith %}
 
-        {% set plano_param = (dados.get('plano') if dados else '') or request.args.get('plano', '') %}
-        {% set modalidade_param = (dados.get('modalidade') if dados else '') or request.args.get('modalidade', '') %}
+        {% set plano_param = dados.get('plano', '') if dados and 'plano' in dados else request.args.get('plano', '') %}
+        {% set modalidade_param = dados.get('modalidade', '') if dados and 'modalidade' in dados else request.args.get('modalidade', '') %}
 
         <form id="cadastro-form"
               class="cadastro-form"
@@ -184,25 +184,39 @@
                     <p class="erro" id="confirmar-erro" aria-live="polite"></p>
                 </div>
 
-                <!-- 5. Modalidade de interesse -->
+                <!-- 5. Modalidade de interesse (atualizada dinamicamente conforme o plano) -->
                 <div class="campo campo-cheio">
                     <label for="modalidade">Modalidade de interesse</label>
-                    <select id="modalidade" name="modalidade" required aria-describedby="modalidade-erro">
-                        <option value="" disabled {% if not modalidade_param %}selected{% endif %}>Selecione uma modalidade</option>
-                        {% if modalidades %}
+                    <select
+                        id="modalidade"
+                        name="modalidade"
+                        data-modalidades-url-template="{{ url_for('main.api_modalidades_por_plano', plano_slug='__PLANO__') }}"
+                        data-initial-value="{{ modalidade_param }}"
+                        data-server-rendered="{{ 'true' if plano_inicial_valido else 'false' }}"
+                        data-rendered-plan="{{ plano_param if plano_inicial_valido else '' }}"
+                        {% if plano_inicial_valido and modalidades %}required{% else %}disabled{% endif %}
+                        aria-describedby="modalidade-info modalidade-erro"
+                    >
+                        {% if plano_inicial_valido and modalidades %}
+                            <option value="" disabled {% if not modalidade_param %}selected{% endif %}>Selecione uma modalidade</option>
                             {% for m in modalidades %}
                             <option value="{{ m.slug }}" {% if modalidade_param == m.slug %}selected{% endif %}>
-                                {{ m.nome }} ({{ m.tag }})
+                                {{ m.nome }}{% if m.tag %} ({{ m.tag }}){% endif %}
                             </option>
                             {% endfor %}
+                        {% elif plano_inicial_valido and not modalidades %}
+                            <option value="" selected disabled>Nenhuma modalidade disponível para este plano</option>
                         {% else %}
-                            <option value="musculacao" {% if modalidade_param == 'musculacao' %}selected{% endif %}>Musculação (Força e Hipertrófia)</option>
-                            <option value="boxe" {% if modalidade_param == 'boxe' %}selected{% endif %}>Boxe (Agilidade e Resistência)</option>
-                            <option value="jiu-jitsu" {% if modalidade_param == 'jiu-jitsu' %}selected{% endif %}>Jiu-Jitsu (Estratégia e controle)</option>
-                            <option value="funcional" {% if modalidade_param == 'funcional' %}selected{% endif %}>Funcional (Mobilidade e equilíbrio)</option>
-                            <option value="crossfit" {% if modalidade_param == 'crossfit' %}selected{% endif %}>CrossFit (Força e resistência)</option>
+                            <option value="" selected disabled>Selecione primeiro um plano</option>
                         {% endif %}
                     </select>
+                    <p class="dica-senha" id="modalidade-info" aria-live="polite">
+                        {% if plano_inicial_valido and not modalidades %}
+                            Este plano não possui modalidades disponíveis no momento.
+                        {% elif not plano_inicial_valido %}
+                            Escolha um plano acima para visualizar as modalidades incluídas.
+                        {% endif %}
+                    </p>
                     <p class="erro" id="modalidade-erro" aria-live="polite"></p>
                 </div>
             </div>

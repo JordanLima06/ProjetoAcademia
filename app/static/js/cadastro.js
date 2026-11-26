@@ -26,27 +26,192 @@ document.addEventListener("DOMContentLoaded", () => {
   ].filter(Boolean);
 
   const statusCadastro = document.getElementById("cadastro-status");
+  const modalidadeInfo = document.getElementById("modalidade-info");
+  const modalidadeErro = document.getElementById("modalidade-erro");
   const botaoGoogle = document.getElementById("google");
   const statusGoogle = document.getElementById("google-status");
 
   /* -----------------------------------------------------------
-     1. Pré-seleção inteligente via Parâmetros de URL
+     1. Modalidades dinâmicas conforme o plano selecionado (API)
   ----------------------------------------------------------- */
   const urlParams = new URLSearchParams(window.location.search);
   const planoParam = urlParams.get("plano");
-  const modalidadeParam = urlParams.get("modalidade");
+  let abortModalidades = null;
 
-  if (planoParam && plano) {
+  function definirEstadoModalidadeSemPlano() {
+    if (!modalidade) return;
+    modalidade.innerHTML = "";
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Selecione primeiro um plano";
+    opt.disabled = true;
+    opt.selected = true;
+    modalidade.appendChild(opt);
+    modalidade.value = "";
+    modalidade.disabled = true;
+    modalidade.required = false;
+    modalidade.dataset.serverRendered = "false";
+    modalidade.dataset.renderedPlan = "";
+    modalidade.setAttribute("aria-invalid", "false");
+    if (modalidadeErro) modalidadeErro.textContent = "";
+    if (modalidadeInfo) {
+      modalidadeInfo.textContent = "Escolha um plano acima para visualizar as modalidades incluídas.";
+    }
+  }
+
+  async function carregarModalidadesPorPlano(
+    planoSlug,
+    preferenciaAnterior = "",
+    { anunciarDesmarcacao = true } = {}
+  ) {
+    if (!modalidade) return;
+
+    const slugLimpo = (planoSlug || "").trim();
+    if (!slugLimpo) {
+      definirEstadoModalidadeSemPlano();
+      return;
+    }
+
+    const templateUrl = modalidade.dataset.modalidadesUrlTemplate || "/api/planos/__PLANO__/modalidades";
+    const endpoint = templateUrl.replace("__PLANO__", encodeURIComponent(slugLimpo));
+
+    if (abortModalidades) {
+      abortModalidades.abort();
+    }
+    abortModalidades = new AbortController();
+
+    modalidade.disabled = true;
+    modalidade.setAttribute("aria-busy", "true");
+    if (modalidadeInfo) {
+      modalidadeInfo.textContent = "Carregando modalidades disponíveis para o plano selecionado...";
+    }
+
+    try {
+      const resposta = await fetch(endpoint, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+        signal: abortModalidades.signal
+      });
+
+      if (!resposta.ok) {
+        throw new Error(`HTTP ${resposta.status}`);
+      }
+
+      const dados = await resposta.json();
+      const lista = Array.isArray(dados.modalidades) ? dados.modalidades : [];
+
+      modalidade.innerHTML = "";
+      modalidade.dataset.serverRendered = "true";
+      modalidade.dataset.renderedPlan = slugLimpo;
+
+      if (lista.length === 0) {
+        const optVazia = document.createElement("option");
+        optVazia.value = "";
+        optVazia.textContent = "Nenhuma modalidade disponível para este plano";
+        optVazia.disabled = true;
+        optVazia.selected = true;
+        modalidade.appendChild(optVazia);
+        modalidade.value = "";
+        modalidade.disabled = true;
+        modalidade.required = false;
+        modalidade.setAttribute("aria-invalid", "false");
+        if (modalidadeErro) modalidadeErro.textContent = "";
+        if (modalidadeInfo) {
+          modalidadeInfo.textContent = "Este plano não possui modalidades disponíveis no momento.";
+        }
+        return;
+      }
+
+      const optPlaceholder = document.createElement("option");
+      optPlaceholder.value = "";
+      optPlaceholder.textContent = "Selecione uma modalidade";
+      optPlaceholder.disabled = true;
+      modalidade.appendChild(optPlaceholder);
+
+      let manteveSelecao = false;
+      lista.forEach((item) => {
+        const opt = document.createElement("option");
+        opt.value = item.slug;
+        opt.textContent = item.tag ? `${item.nome} (${item.tag})` : item.nome;
+        if (preferenciaAnterior && item.slug === preferenciaAnterior) {
+          opt.selected = true;
+          manteveSelecao = true;
+        }
+        modalidade.appendChild(opt);
+      });
+
+      if (manteveSelecao) {
+        modalidade.value = preferenciaAnterior;
+      } else {
+        optPlaceholder.selected = true;
+        modalidade.value = "";
+      }
+
+      modalidade.disabled = false;
+      modalidade.required = true;
+      modalidade.setAttribute("aria-invalid", "false");
+      if (modalidadeErro) modalidadeErro.textContent = "";
+
+      if (modalidadeInfo) {
+        if (anunciarDesmarcacao && preferenciaAnterior && !manteveSelecao) {
+          modalidadeInfo.textContent =
+            "A modalidade selecionada anteriormente não faz parte deste plano e foi desmarcada.";
+        } else {
+          modalidadeInfo.textContent = "";
+        }
+      }
+    } catch (erro) {
+      if (erro && erro.name === "AbortError") return;
+      modalidade.innerHTML = "";
+      const optErro = document.createElement("option");
+      optErro.value = "";
+      optErro.textContent = "Não foi possível carregar as modalidades";
+      optErro.disabled = true;
+      optErro.selected = true;
+      modalidade.appendChild(optErro);
+      modalidade.value = "";
+      modalidade.disabled = true;
+      modalidade.required = false;
+      modalidade.dataset.serverRendered = "false";
+      modalidade.dataset.renderedPlan = "";
+      if (modalidadeInfo) {
+        modalidadeInfo.textContent = "Erro ao consultar modalidades do plano. Tente selecionar o plano novamente.";
+      }
+    } finally {
+      modalidade.removeAttribute("aria-busy");
+    }
+  }
+
+  // Pré-seleção de plano via URL somente se o servidor não tiver definido outro valor
+  if (planoParam && plano && !plano.value) {
     const optPlano = plano.querySelector(`option[value="${CSS.escape(planoParam)}"]`);
     if (optPlano) {
       plano.value = planoParam;
     }
   }
 
-  if (modalidadeParam && modalidade) {
-    const optMod = modalidade.querySelector(`option[value="${CSS.escape(modalidadeParam)}"]`);
-    if (optMod) {
-      modalidade.value = modalidadeParam;
+  if (plano && modalidade) {
+    plano.addEventListener("change", () => {
+      const selecaoAnterior = modalidade.value || "";
+      carregarModalidadesPorPlano(plano.value, selecaoAnterior, { anunciarDesmarcacao: true });
+    });
+
+    const planoAtual = (plano.value || "").trim();
+    const jaRenderizadoNoServidor =
+      modalidade.dataset.serverRendered === "true" &&
+      (modalidade.dataset.renderedPlan || "").trim() === planoAtual;
+
+    const selecaoInicialServidor = (modalidade.value || modalidade.dataset.initialValue || "").trim();
+    modalidade.dataset.initialValue = "";
+
+    if (!planoAtual) {
+      if (!modalidade.disabled) {
+        definirEstadoModalidadeSemPlano();
+      }
+    } else if (!jaRenderizadoNoServidor) {
+      // Carrega via API somente se o estado atual do select não tiver sido renderizado pelo servidor
+      carregarModalidadesPorPlano(planoAtual, selecaoInicialServidor, { anunciarDesmarcacao: false });
     }
   }
 
@@ -77,6 +242,12 @@ document.addEventListener("DOMContentLoaded", () => {
   ----------------------------------------------------------- */
   function validar(campo) {
     if (!campo) return false;
+
+    if (campo === modalidade && (campo.disabled || !campo.required)) {
+      campo.setAttribute("aria-invalid", "false");
+      if (modalidadeErro) modalidadeErro.textContent = "";
+      return true;
+    }
 
     let erro = "";
     const valor = campo.value.trim();

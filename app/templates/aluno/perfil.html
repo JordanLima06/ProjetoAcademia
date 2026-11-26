@@ -83,6 +83,63 @@ input[type="date"].form-control::-webkit-date-and-time-value {
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     margin: 20px 0 24px;
 }
+.senha-controle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    background-color: var(--card, #172238);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    box-sizing: border-box;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+.senha-controle:focus-within {
+    border-color: var(--primary, #1765ED);
+    box-shadow: 0 0 0 0.25rem rgba(23, 101, 237, 0.25);
+}
+.senha-controle .form-control {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    padding-right: 8px;
+}
+.senha-controle .form-control:focus {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+}
+.senha-controle .mostrar-senha {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 4px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted, #A7B2C5);
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+.senha-controle .mostrar-senha:hover {
+    color: var(--light, #78A9FF);
+    background-color: rgba(120, 169, 255, 0.12);
+}
+.senha-controle .mostrar-senha:focus-visible {
+    outline: 3px solid var(--light, #78A9FF);
+    outline-offset: 2px;
+    color: #fff;
+}
 @media (max-width: 576px) {
     .perfil-container {
         margin: 24px auto 40px;
@@ -201,17 +258,68 @@ input[type="date"].form-control::-webkit-date-and-time-value {
             <div class="row g-3">
                 <div class="col-12">
                     <label for="senha_atual" class="form-label">Senha Atual <span class="text-danger">*</span></label>
-                    <input aria-label="Senha atual" placeholder="Digite sua senha atual" type="password" class="form-control" id="senha_atual" name="senha_atual" required>
+                    <div class="senha-controle">
+                        <input aria-label="Senha atual" placeholder="Digite sua senha atual" type="password" class="form-control" id="senha_atual" name="senha_atual" autocomplete="current-password" required>
+                        <button
+                            type="button"
+                            class="mostrar-senha"
+                            data-toggle-senha
+                            data-label-show="Mostrar senha atual"
+                            data-label-hide="Ocultar senha atual"
+                            aria-label="Mostrar senha atual"
+                            aria-controls="senha_atual"
+                            aria-pressed="false"
+                        >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                                <circle cx="12" cy="12" r="3" />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
 
                 <div class="col-md-6">
                     <label for="nova_senha" class="form-label">Nova Senha <span class="text-danger">*</span></label>
-                    <input aria-label="Nova senha" placeholder="Digite sua nova senha" type="password" class="form-control" id="nova_senha" name="nova_senha" minlength="8" required>
+                    <div class="senha-controle">
+                        <input aria-label="Nova senha" placeholder="Digite sua nova senha" type="password" class="form-control" id="nova_senha" name="nova_senha" minlength="8" autocomplete="new-password" required>
+                        <button
+                            type="button"
+                            class="mostrar-senha"
+                            data-toggle-senha
+                            data-label-show="Mostrar nova senha"
+                            data-label-hide="Ocultar nova senha"
+                            aria-label="Mostrar nova senha"
+                            aria-controls="nova_senha"
+                            aria-pressed="false"
+                        >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                                <circle cx="12" cy="12" r="3" />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
 
                 <div class="col-md-6">
                     <label for="confirmar_senha" class="form-label">Confirmar Nova Senha <span class="text-danger">*</span></label>
-                    <input aria-label="Confirmar nova senha" placeholder="Confirme sua nova senha" type="password" class="form-control" id="confirmar_senha" name="confirmar_senha" minlength="8" required>
+                    <div class="senha-controle">
+                        <input aria-label="Confirmar nova senha" placeholder="Confirme sua nova senha" type="password" class="form-control" id="confirmar_senha" name="confirmar_senha" minlength="8" autocomplete="new-password" required>
+                        <button
+                            type="button"
+                            class="mostrar-senha"
+                            data-toggle-senha
+                            data-label-show="Mostrar confirmação da nova senha"
+                            data-label-hide="Ocultar confirmação da nova senha"
+                            aria-label="Mostrar confirmação da nova senha"
+                            aria-controls="confirmar_senha"
+                            aria-pressed="false"
+                        >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                                <circle cx="12" cy="12" r="3" />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -223,4 +331,8 @@ input[type="date"].form-control::-webkit-date-and-time-value {
         </form>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/password_toggle.js') }}" defer></script>
 {% endblock %}

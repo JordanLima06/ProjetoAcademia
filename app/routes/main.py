@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, abort, request, redirect, url_for, flash
+from flask import Blueprint, render_template, abort, request, redirect, url_for, flash, jsonify
 from app.services.academy_service import AcademyService
 from app.services.trial_service import TrialService
 
@@ -18,6 +18,36 @@ def home():
 def listar_planos():
     planos = AcademyService.list_plans()
     return render_template("planos.html", planos=planos)
+
+@main_bp.get("/api/planos/<plano_slug>/modalidades")
+def api_modalidades_por_plano(plano_slug):
+    """
+    Retorna em JSON as modalidades ativas vinculadas ao plano informado
+    a partir da tabela relacional plano_modalidades no PostgreSQL.
+    """
+    plano, modalidades = AcademyService.list_active_modalities_by_plan_slug(plano_slug)
+    if not plano:
+        return jsonify({
+            "erro": "Plano não encontrado ou indisponível.",
+            "modalidades": []
+        }), 404
+
+    return jsonify({
+        "plano": {
+            "id": plano.id,
+            "slug": plano.slug,
+            "nome": plano.nome
+        },
+        "modalidades": [
+            {
+                "id": m.id,
+                "slug": m.slug,
+                "nome": m.nome,
+                "tag": m.tag
+            }
+            for m in modalidades
+        ]
+    })
 
 @main_bp.get("/modalidades/<slug>")
 def detalhe_modalidade(slug):

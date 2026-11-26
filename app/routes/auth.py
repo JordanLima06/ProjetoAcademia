@@ -128,11 +128,14 @@ def login():
 
 @auth_bp.route("/cadastro", methods=["GET", "POST"])
 def cadastro():
-    """Processa o cadastro de novos alunos no FightAcademy preservando o plano selecionado."""
+    """Processa o cadastro de novos alunos no FightAcademy preservando o plano e validando modalidades compatíveis."""
     planos = AcademyService.list_plans()
-    modalidades = AcademyService.list_modalities()
 
     if request.method == "POST":
+        raw_modalidades_enviadas = request.form.getlist("modalidade")
+        modalidades_enviadas = [
+            m.strip() for m in raw_modalidades_enviadas if m and m.strip()
+        ]
         dados = {
             "nome": request.form.get("nome"),
             "email": request.form.get("email"),
@@ -141,21 +144,41 @@ def cadastro():
             "senha": request.form.get("senha"),
             "confirmar": request.form.get("confirmar"),
             "plano": request.form.get("plano"),
-            "modalidade": request.form.get("modalidade"),
+            "modalidade": modalidades_enviadas[0] if modalidades_enviadas else "",
             "objetivo": request.form.get("objetivo")
         }
 
         plano_slug = (dados.get("plano") or "").strip()
         plano_valido = None
+        modalidades_disponiveis = []
+
         if plano_slug:
-            plano_valido = AcademyService.get_plan(plano_slug)
-            if not plano_valido or not plano_valido.ativo:
+            plano_valido, modalidades_disponiveis = AcademyService.list_active_modalities_by_plan_slug(plano_slug)
+            if not plano_valido:
                 flash("Plano selecionado não encontrado ou indisponível.", "danger")
                 _ensure_csrf_session_sync()
                 return render_template(
                     "cadastro.html",
                     planos=planos,
-                    modalidades=modalidades,
+                    modalidades=[],
+                    plano_inicial_valido=False,
+                    dados=dados
+                ), 400
+
+            # Validação de segurança no backend: exige modalidade válida (e rejeita vazias/incompatíveis/inativas)
+            mod_ok, mod_msg, modalidades_disponiveis = AcademyService.validate_modalities_for_plan(
+                plano_valido.slug,
+                raw_modalidades_enviadas
+            )
+            if not mod_ok:
+                dados["modalidade"] = ""
+                flash(mod_msg, "danger")
+                _ensure_csrf_session_sync()
+                return render_template(
+                    "cadastro.html",
+                    planos=planos,
+                    modalidades=modalidades_disponiveis,
+                    plano_inicial_valido=True,
                     dados=dados
                 ), 400
 
@@ -188,17 +211,33 @@ def cadastro():
         return render_template(
             "cadastro.html",
             planos=planos,
-            modalidades=modalidades,
+            modalidades=modalidades_disponiveis,
+            plano_inicial_valido=bool(plano_valido),
             dados=dados
         ), 400
 
     # Garante sincronização explícita do token CSRF e emissão do cookie de sessão no GET /cadastro
     _ensure_csrf_session_sync()
+    plano_param = (request.args.get("plano") or "").strip()
+    modalidade_param = (request.args.get("modalidade") or "").strip()
+    plano_inicial = None
+    modalidades_disponiveis = []
+
+    if plano_param:
+        plano_inicial, modalidades_disponiveis = AcademyService.list_active_modalities_by_plan_slug(plano_param)
+        if plano_inicial and modalidade_param:
+            slugs_permitidos = {m.slug for m in modalidades_disponiveis}
+            if modalidade_param not in slugs_permitidos:
+                modalidade_param = ""
+    else:
+        modalidade_param = ""
+
     return render_template(
         "cadastro.html",
         planos=planos,
-        modalidades=modalidades,
-        dados={}
+        modalidades=modalidades_disponiveis,
+        plano_inicial_valido=bool(plano_inicial),
+        dados={"plano": plano_inicial.slug if plano_inicial else "", "modalidade": modalidade_param}
     )
 
 @auth_bp.post("/logout")
