@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, ROUND_DOWN
 from typing import Optional, List, Any
+from app.utils.datetime_utils import hoje_brasilia
 
 def calcular_vencimento_mensal(data_base: date, mes_offset: int) -> date:
     """
@@ -104,7 +105,7 @@ class Pagamento:
             )
 
         if not data_base_vencimento:
-            data_base_vencimento = date.today()
+            data_base_vencimento = hoje_brasilia()
 
         total = Decimal(str(valor_total)).quantize(Decimal("0.01"))
         n = quantidade_parcelas if (quantidade_parcelas and quantidade_parcelas > 0) else 1

@@ -98,11 +98,7 @@ def login():
                         matricula_atual = (
                             EnrollmentService.obter_matricula_atual(aluno.id) if aluno else None
                         )
-                        possui_vigente = bool(
-                            matricula_atual
-                            and matricula_atual.status in ("ativa", "pendente")
-                            and matricula_atual.data_fim >= date.today()
-                        )
+                        possui_vigente = bool(matricula_atual and matricula_atual.esta_vigente())
                         if possui_vigente:
                             return redirect(url_for("student.painel"))
 
@@ -218,24 +214,39 @@ def logout():
 def solicitar_recuperacao():
     """
     Processa a solicitação de recuperação de senha.
-    Documenta a dependência de um serviço de envio de e-mail (SMTP/API).
-    Gera o token seguro assinado para uso do sistema.
+    Documenta a dependência de um serviço de envio de e-mail (SMTP/API)
+    sem registrar tokens nos logs e sem revelar se um e-mail possui cadastro.
     """
-    email = request.form.get("email")
+    email = (request.form.get("email") or "").strip()
+    if not email:
+        flash("Informe seu e-mail.", "warning")
+        return redirect(url_for("auth.login"))
+
     sucesso, mensagem, token = AuthService.generate_password_reset_token(email)
+
+    mensagem_generica_servico = (
+        "Se o e-mail informado estiver cadastrado, a recuperação de acesso depende do "
+        "serviço de envio de e-mails, que não está configurado neste servidor. "
+        "Contate o suporte da academia para redefinir seu acesso."
+    )
 
     if sucesso and token:
         logger.info(
-            f"[Recuperação de Senha] Serviço de envio de e-mail não configurado. "
-            f"Token assinado gerado para '{email}': {token}"
+            "Evento de recuperação de senha: token assinado gerado com sucesso; "
+            "envio não executado porque o serviço de e-mail não está configurado."
         )
-        flash(
-            "O serviço de envio de e-mails para recuperação de senha não está configurado neste servidor. "
-            "Contate o suporte da academia para redefinir seu acesso.",
-            "warning"
+        flash(mensagem_generica_servico, "warning")
+    elif "temporariamente indisponível" in (mensagem or "").lower():
+        logger.warning(
+            "Evento de recuperação de senha: falha temporária ao consultar base de usuários."
         )
-    else:
         flash(mensagem, "warning")
+    else:
+        logger.info(
+            "Evento de recuperação de senha: solicitação concluída sem geração de token "
+            "(conta inexistente ou inativa)."
+        )
+        flash(mensagem_generica_servico, "warning")
 
     return redirect(url_for("auth.login"))
 
@@ -243,14 +254,42 @@ def solicitar_recuperacao():
 def redefinir_senha(token):
     """Permite redefinir a senha através de token assinado temporário com proteção contra reutilização."""
     if request.method == "POST":
-        nova_senha = request.form.get("senha")
-        confirmar = request.form.get("confirmar")
+        nova_senha = request.form.get("senha") or ""
+        confirmar = request.form.get("confirmar") or ""
 
         sucesso, mensagem = AuthService.validate_and_reset_password(token, nova_senha, confirmar)
         if sucesso:
+            logger.info(
+                "Evento de redefinição de senha: credencial atualizada com sucesso; "
+                "encaminhando para login manual."
+            )
             flash(mensagem, "success")
             return redirect(url_for("auth.login"))
 
+        token_valido, erro_token, _ = AuthService.validate_password_reset_token(token)
+        logger.info(
+            "Evento de redefinição de senha: solicitação rejeitada (token_valido=%s).",
+            token_valido,
+        )
         flash(mensagem, "danger")
+        _ensure_csrf_session_sync()
+        return render_template(
+            "redefinir_senha.html",
+            token_redefinicao=token if token_valido else None,
+            token_valido=token_valido,
+            erro_token=None if token_valido else (erro_token or mensagem),
+        ), 400
 
-    return render_template("login.html", token_redefinicao=token)
+    token_valido, erro_token, _ = AuthService.validate_password_reset_token(token)
+    if not token_valido:
+        logger.info(
+            "Evento de redefinição de senha: tentativa de acesso com token inválido, expirado ou já utilizado."
+        )
+
+    _ensure_csrf_session_sync()
+    return render_template(
+        "redefinir_senha.html",
+        token_redefinicao=token if token_valido else None,
+        token_valido=token_valido,
+        erro_token=None if token_valido else erro_token,
+    )

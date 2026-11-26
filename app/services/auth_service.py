@@ -205,19 +205,14 @@ class AuthService:
         return True, "Token de recuperação gerado com sucesso.", token
 
     @classmethod
-    def validate_and_reset_password(cls, token: str, nova_senha: str, confirmar: str) -> Tuple[bool, str]:
+    def validate_password_reset_token(cls, token: str) -> Tuple[bool, str, Optional[User]]:
         """
-        Valida o token temporário, verifica expiração (30 min) e impede reutilização.
-        Atualiza a senha do usuário no banco com hash seguro.
+        Valida o token assinado de recuperação de senha (assinatura, expiração de 30 min,
+        usuário ativo e proteção contra reutilização via fingerprint HMAC-SHA256).
+        Não altera o estado do banco de dados nem registra o valor bruto do token em logs.
         """
         if not token:
-            return False, "Token de recuperação ausente."
-
-        if not nova_senha or len(nova_senha) < 8:
-            return False, "A nova senha deve ter pelo menos 8 caracteres."
-
-        if nova_senha != confirmar:
-            return False, "A confirmação de senha não coincide."
+            return False, "Token de recuperação ausente.", None
 
         serializer = URLSafeTimedSerializer(current_app.config["SECRET_KEY"])
         try:
@@ -227,12 +222,12 @@ class AuthService:
                 max_age=cls.TOKEN_MAX_AGE_SECONDS
             )
         except SignatureExpired:
-            return False, "O link de recuperação expirou (validade máxima de 30 minutos). Solicite um novo."
+            return False, "O link de recuperação expirou (validade máxima de 30 minutos). Solicite um novo.", None
         except BadSignature:
-            return False, "Link de recuperação inválido ou corrompido."
+            return False, "Link de recuperação inválido ou corrompido. Solicite uma nova recuperação de senha.", None
         except Exception as e:
-            logger.error(f"Erro ao decodificar token de recuperação: {e}")
-            return False, "Link de recuperação inválido."
+            logger.error("Erro ao decodificar token de recuperação de senha (%s).", type(e).__name__)
+            return False, "Link de recuperação inválido. Solicite uma nova recuperação de senha.", None
 
         user_id = payload.get("user_id")
         token_fingerprint = payload.get("p_fingerprint")
@@ -240,19 +235,40 @@ class AuthService:
         try:
             user = UserRepository.find_by_id(user_id)
         except (DatabaseConnectionError, DatabaseError) as e:
-            logger.error(f"Erro ao buscar usuário id {user_id} para redefinição de senha: {e}")
-            return False, "Serviço temporariamente indisponível. Tente novamente em instantes."
+            logger.error("Erro ao consultar usuário para validação de token de redefinição (%s).", type(e).__name__)
+            return False, "Serviço temporariamente indisponível. Tente novamente em instantes.", None
 
         if not user or not user.ativo:
-            return False, "Usuário não localizado ou conta inativa."
+            return False, "Usuário não localizado ou conta inativa.", None
 
         # Validação contra reutilização do token (comparação em tempo constante com hmac.compare_digest)
         current_fingerprint = cls._get_password_fingerprint(user.senha)
         if not hmac.compare_digest(current_fingerprint, token_fingerprint or ""):
-            return False, "Este link de recuperação já foi utilizado. Solicite um novo se necessário."
+            return False, "Este link de recuperação já foi utilizado. Solicite um novo se necessário.", None
+
+        return True, "Token válido.", user
+
+    @classmethod
+    def validate_and_reset_password(cls, token: str, nova_senha: str, confirmar: str) -> Tuple[bool, str]:
+        """
+        Valida o token temporário, verifica expiração (30 min) e impede reutilização.
+        Atualiza a senha do usuário no banco com hash seguro (mínimo de 8 caracteres).
+        """
+        token_valido, mensagem_token, user = cls.validate_password_reset_token(token)
+        if not token_valido or not user:
+            return False, mensagem_token
+
+        if not nova_senha or len(nova_senha) < 8:
+            return False, "A nova senha deve ter pelo menos 8 caracteres."
+
+        if nova_senha != confirmar:
+            return False, "A confirmação de senha não coincide."
 
         nova_senha_hash = generate_password_hash(nova_senha)
         sucesso = UserRepository.update_password(user.id, nova_senha_hash)
         if sucesso:
+            logger.info("Redefinição de senha concluída com sucesso para usuário id=%s.", user.id)
             return True, "Senha redefinida com sucesso! Faça login com sua nova senha."
+
+        logger.error("Falha ao persistir nova senha durante redefinição para usuário id=%s.", user.id)
         return False, "Erro ao atualizar senha no banco de dados. Tente novamente."

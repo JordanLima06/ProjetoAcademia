@@ -1,0 +1,210 @@
+{% extends "index.html" %}
+
+{% block title %}Redefinir Senha | FightAcademy{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="pagina-login">
+  <section class="login-section" aria-labelledby="titulo-redefinir">
+
+    {% set fallback_url = url_for('auth.login') %}
+    {% set classe_extra = 'btn-voltar-card' %}
+    {% include '_partials/btn_voltar.html' %}
+
+    {# Mensagens de feedback do servidor #}
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, message in messages %}
+          <div class="alert alert-{{ 'success' if category == 'success' else 'danger' if category == 'danger' else 'warning' if category == 'warning' else 'info' }} d-flex align-items-center mb-3" role="alert">
+            <div>{{ message }}</div>
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% if token_valido and token_redefinicao %}
+      <header class="login-cabecalho">
+        <h1 id="titulo-redefinir">Redefinir Senha</h1>
+        <p>Cadastre uma nova senha com pelo menos 8 caracteres para recuperar o acesso à sua conta.</p>
+      </header>
+
+      <form
+        class="login-form"
+        id="redefinir-form"
+        method="POST"
+        action="{{ url_for('auth.redefinir_senha', token=token_redefinicao) }}"
+      >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <div class="campo">
+          <label for="senha">Nova senha</label>
+
+          <div class="senha-controle">
+            <input
+              type="password"
+              id="senha"
+              name="senha"
+              placeholder="Mínimo de 8 caracteres"
+              autocomplete="new-password"
+              minlength="8"
+              aria-describedby="senha-erro"
+              required
+            >
+
+            <button
+              type="button"
+              class="mostrar-senha"
+              data-toggle-senha
+              aria-label="Mostrar senha"
+              aria-controls="senha"
+              aria-pressed="false"
+            >
+              <svg
+                class="icone-senha"
+                xmlns="http://www.w3.org/2000/svg"
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+
+          <p class="erro" id="senha-erro" aria-live="polite"></p>
+        </div>
+
+        <div class="campo">
+          <label for="confirmar">Confirmar nova senha</label>
+
+          <div class="senha-controle">
+            <input
+              type="password"
+              id="confirmar"
+              name="confirmar"
+              placeholder="Repita sua nova senha"
+              autocomplete="new-password"
+              minlength="8"
+              aria-describedby="confirmar-erro"
+              required
+            >
+
+            <button
+              type="button"
+              class="mostrar-senha"
+              data-toggle-senha
+              aria-label="Mostrar senha"
+              aria-controls="confirmar"
+              aria-pressed="false"
+            >
+              <svg
+                class="icone-senha"
+                xmlns="http://www.w3.org/2000/svg"
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+
+          <p class="erro" id="confirmar-erro" aria-live="polite"></p>
+        </div>
+
+        <button
+          type="submit"
+          class="btn-login"
+          id="btn-redefinir"
+        >
+          Salvar nova senha
+        </button>
+
+        <p
+          class="mensagem"
+          id="redefinir-status"
+          role="status"
+          aria-live="polite"
+        ></p>
+      </form>
+
+      <p class="cadastro-texto">
+        Lembrou sua senha?
+        <a href="{{ url_for('auth.login') }}">Voltar ao login</a>
+      </p>
+    {% else %}
+      <header class="login-cabecalho">
+        <h1 id="titulo-redefinir">Link indisponível</h1>
+        <p>Não foi possível validar seu link de redefinição de senha.</p>
+      </header>
+
+      <div class="alert alert-danger mb-3" role="alert">
+        {{ erro_token or 'Este link de recuperação é inválido, expirou ou já foi utilizado. Solicite uma nova recuperação de senha.' }}
+      </div>
+
+      <section class="recuperacao" aria-labelledby="nova-recuperacao-titulo">
+        <h2 id="nova-recuperacao-titulo">Solicitar nova recuperação</h2>
+        <p class="recuperacao-descricao">
+          Informe seu e-mail para solicitar um novo link de recuperação de acesso.
+        </p>
+
+        <form
+          id="recuperar-form"
+          method="POST"
+          action="{{ url_for('auth.solicitar_recuperacao') }}"
+        >
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+          <div class="campo">
+            <label for="recuperar-email">E-mail</label>
+            <input
+              type="email"
+              id="recuperar-email"
+              name="email"
+              placeholder="seuemail@exemplo.com"
+              autocomplete="email"
+              inputmode="email"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="recuperar-erro"
+              required
+            >
+            <p class="erro" id="recuperar-erro" aria-live="polite"></p>
+          </div>
+
+          <button class="btn-login" type="submit" id="recuperar-enviar">
+            Solicitar nova recuperação
+          </button>
+        </form>
+      </section>
+
+      <p class="cadastro-texto">
+        Prefere tentar entrar novamente?
+        <a href="{{ url_for('auth.login') }}">Ir para o login</a>
+      </p>
+    {% endif %}
+
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/redefinir_senha.js') }}"></script>
+{% endblock %}

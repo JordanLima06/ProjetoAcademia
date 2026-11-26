@@ -1,11 +1,40 @@
-from flask import Flask, url_for, request, session, g
-from flask_wtf.csrf import CSRFProtect, generate_csrf
+import logging
+from urllib.parse import urlparse
+from flask import Flask, url_for, request, session, g, render_template_string, jsonify
+from flask_wtf.csrf import CSRFProtect, CSRFError, generate_csrf
 from werkzeug.routing import BuildError
 from app.config import DevelopmentConfig, ProductionConfig, TestingConfig, get_config_class, is_production_mode
 from app import db
 from app.routes import register_routes
 
+logger = logging.getLogger(__name__)
 csrf = CSRFProtect()
+
+_CSRF_ERROR_TEMPLATE = """{% extends "index.html" %}
+{% block title %}Sessão expirada | FightAcademy{% endblock %}
+{% block content %}
+<div class="container" style="max-width: 640px; margin: 110px auto 64px; padding: 0 16px;">
+    <section class="p-4 p-md-5 rounded-4" role="alert" aria-labelledby="csrf-erro-titulo"
+        style="background-color: var(--color-surface, #121A2B); border: 1px solid var(--color-border, #2B3A55); color: var(--color-text, #F5F7FA); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);">
+        <p class="text-uppercase fw-bold mb-2" style="color: var(--color-primary-light, #78A9FF); font-size: 0.85rem; letter-spacing: 1px;">
+            Verificação de segurança
+        </p>
+        <h1 id="csrf-erro-titulo" class="h3 fw-bold mb-3">Sessão ou formulário expirado</h1>
+        <p class="mb-4" style="color: var(--color-text-muted, #A7B2C5); line-height: 1.6;">
+            Por segurança, sua solicitação não pôde ser concluída porque a sessão ou o formulário expirou ou ficou desatualizado.
+            Atualize a página anterior e tente novamente.
+        </p>
+        <div class="d-flex flex-wrap gap-3">
+            <a href="{{ voltar_url }}" class="btn btn-accent">
+                Voltar e tentar novamente
+            </a>
+            <a href="{{ url_for('main.home') }}" class="btn btn-outline-light">
+                Ir para o Início
+            </a>
+        </div>
+    </section>
+</div>
+{% endblock %}"""
 
 def create_app(config_class=None):
     """
@@ -19,8 +48,10 @@ def create_app(config_class=None):
         config_class = get_config_class()
 
     # Valida configurações essenciais em ambiente de produção
+    validated_prod_secret = None
     if isinstance(config_class, type) and issubclass(config_class, ProductionConfig):
         config_class.validate_production_config()
+        validated_prod_secret = config_class.validate_secret_key()
 
     app = Flask(
         __name__,
@@ -34,6 +65,19 @@ def create_app(config_class=None):
         app.config.from_mapping(config_class)
     else:
         app.config.from_object(DevelopmentConfig)
+
+    if validated_prod_secret is not None:
+        app.config["SECRET_KEY"] = validated_prod_secret
+        app.config["WTF_CSRF_SECRET_KEY"] = validated_prod_secret
+    elif app.config.get("IS_PRODUCTION") or (is_production_mode() and not app.config.get("TESTING")):
+        validated_secret = ProductionConfig.validate_secret_key(app.config.get("SECRET_KEY"))
+        app.config["SECRET_KEY"] = validated_secret
+        if not app.config.get("WTF_CSRF_SECRET_KEY") or (
+            isinstance(config_class, dict)
+            and "SECRET_KEY" in config_class
+            and "WTF_CSRF_SECRET_KEY" not in config_class
+        ):
+            app.config["WTF_CSRF_SECRET_KEY"] = validated_secret
 
     # Garante sincronia entre WTF_CSRF_SECRET_KEY e SECRET_KEY em qualquer modo de inicialização
     if not app.config.get("WTF_CSRF_SECRET_KEY") or (
@@ -50,6 +94,44 @@ def create_app(config_class=None):
 
     # Inicialização da proteção CSRF global (Flask-WTF)
     csrf.init_app(app)
+
+    @app.errorhandler(CSRFError)
+    def handle_csrf_error(error):
+        """
+        Trata falhas de validação CSRF de forma amigável e segura, mantendo HTTP 400
+        sem expor detalhes internos, stack traces ou valores de tokens.
+        """
+        logger.warning(
+            "Requisição rejeitada pela proteção CSRF (HTTP 400): method=%s path=%s endpoint=%s",
+            request.method,
+            request.path,
+            request.endpoint,
+        )
+
+        # Garante token CSRF válido na sessão para renderização segura da navbar e próxima tentativa
+        if "csrf_token" not in session:
+            g.pop("csrf_token", None)
+            generate_csrf()
+
+        if (
+            request.accept_mimetypes.best == "application/json"
+            and request.accept_mimetypes["application/json"] > request.accept_mimetypes["text/html"]
+        ):
+            return jsonify({
+                "erro": "Sessão ou formulário expirado. Atualize a página e tente novamente."
+            }), 400
+
+        voltar_url = url_for("main.home")
+        if request.referrer:
+            parsed = urlparse(request.referrer)
+            if (
+                parsed.netloc == request.host
+                and parsed.path.startswith("/")
+                and not parsed.path.startswith("//")
+            ):
+                voltar_url = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+
+        return render_template_string(_CSRF_ERROR_TEMPLATE, voltar_url=voltar_url), 400
 
     _NO_CACHE_ENDPOINTS = frozenset({
         "auth.login",
@@ -94,6 +176,7 @@ def create_app(config_class=None):
             "user_id" in session
             or request.endpoint in _NO_CACHE_ENDPOINTS
             or session.modified
+            or response.status_code == 400
         ):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, private"
             response.headers["Pragma"] = "no-cache"

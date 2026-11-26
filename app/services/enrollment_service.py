@@ -12,6 +12,7 @@ from app.repositories.payment_repository import PaymentRepository
 from app.repositories.plan_repository import PlanRepository
 from app.repositories.modality_repository import ModalityRepository
 from app.services.payment_service import PaymentService
+from app.utils.datetime_utils import hoje_brasilia
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +46,11 @@ class EnrollmentService:
         if not aluno_id:
             return False, None, "Aluno não informado ou não autenticado."
 
+        hoje = hoje_brasilia()
+
         # 1. Regra de matrícula única vigente: impede contratação simultânea de matrícula ativa ou pendente
         matricula_existente = EnrollmentRepository.find_current_by_aluno_id(aluno_id)
-        if matricula_existente and matricula_existente.status in ("ativa", "pendente") and matricula_existente.data_fim >= date.today():
+        if matricula_existente and matricula_existente.esta_vigente(hoje):
             status_desc = "ativa" if matricula_existente.status == "ativa" else "pendente de pagamento"
             return (
                 False,
@@ -83,8 +86,8 @@ class EnrollmentService:
         modalidades = ModalityRepository.get_by_plan_id(plano.id, only_active=True)
         modality_ids = [m.id for m in modalidades if m.id is not None]
 
-        # 6. Cálculo das datas de vigência
-        data_inicio = date.today()
+        # 6. Cálculo das datas de vigência no horário de Brasília (America/Sao_Paulo)
+        data_inicio = hoje
         duracao_dias = plano.duracao_dias or 30
         data_fim = data_inicio + timedelta(days=duracao_dias)
 
@@ -136,7 +139,7 @@ class EnrollmentService:
                 with conn.cursor() as cursor:
                     # Bloqueio transacional por linha de aluno (SELECT ... FOR UPDATE) contra requisições simultâneas
                     existente_lock = EnrollmentRepository.lock_student_and_check_existing_matricula(cursor, aluno_id)
-                    if existente_lock and existente_lock.status in ("ativa", "pendente") and existente_lock.data_fim >= date.today():
+                    if existente_lock and existente_lock.esta_vigente(hoje):
                         raise ValueError(f"O aluno já possui uma matrícula {existente_lock.status} vigente.")
 
                     # Passo 1: Inserir matrícula e associar modalidades liberadas (matricula_id, plano_id, modalidade_id)
@@ -277,8 +280,11 @@ class EnrollmentService:
     @classmethod
     def cancelar_matricula(cls, aluno_id: int, matricula_id: int) -> Tuple[bool, str]:
         """
-        Cancela uma matrícula (ativa ou pendente) pertencente ao aluno e atualiza
-        atomicamente todas as suas parcelas pendentes para 'cancelado'.
+        Cancela uma matrícula (ativa ou pendente) pertencente ao aluno e processa
+        atomicamente suas cobranças na mesma transação utilizando hoje_brasilia():
+        - pendente com vencimento >= hoje_brasilia() -> 'cancelado'
+        - pendente com vencimento < hoje_brasilia() -> 'atrasado'
+        - atrasado, pago, cancelado e estornado -> preservados integralmente.
         """
         matricula = EnrollmentRepository.find_by_id(matricula_id)
         if not matricula or matricula.aluno_id != aluno_id:
@@ -287,13 +293,28 @@ class EnrollmentService:
         if matricula.status not in ("ativa", "pendente"):
             return False, f"Apenas matrículas com status 'ativa' ou 'pendente' podem ser canceladas. Status atual: {matricula.status}"
 
+        hoje = hoje_brasilia()
+
         conn = get_db_connection()
         if not conn:
             if cls._is_testing():
-                if matricula_id in EnrollmentRepository._TEST_MATRICULAS:
-                    EnrollmentRepository._TEST_MATRICULAS[matricula_id].status = "cancelada"
-                PaymentRepository.cancel_pending_by_matricula_id(None, matricula_id)
-                return True, "Matrícula e parcelas pendentes canceladas com sucesso."
+                status_anterior = (
+                    EnrollmentRepository._TEST_MATRICULAS[matricula_id].status
+                    if matricula_id in EnrollmentRepository._TEST_MATRICULAS
+                    else None
+                )
+                try:
+                    if matricula_id in EnrollmentRepository._TEST_MATRICULAS:
+                        EnrollmentRepository._TEST_MATRICULAS[matricula_id].status = "cancelada"
+                    PaymentRepository.cancel_pending_by_matricula_id(None, matricula_id, data_referencia=hoje)
+                    return True, (
+                        "Matrícula cancelada com sucesso. Cobranças futuras foram canceladas "
+                        "e eventuais pendências vencidas foram preservadas no histórico."
+                    )
+                except Exception as e:
+                    if status_anterior is not None and matricula_id in EnrollmentRepository._TEST_MATRICULAS:
+                        EnrollmentRepository._TEST_MATRICULAS[matricula_id].status = status_anterior
+                    return False, f"Falha ao cancelar matrícula e pagamentos: {str(e)}"
             return False, "Erro ao conectar com o banco de dados."
 
         try:
@@ -304,11 +325,21 @@ class EnrollmentService:
                         "UPDATE matriculas SET status = %s WHERE id = %s",
                         ("cancelada", matricula_id)
                     )
-                    # 2. Cancelar atomicamente todas as parcelas pendentes vinculadas
-                    PaymentRepository.cancel_pending_by_matricula_id(cursor, matricula_id)
+                    # 2. Processar atomicamente as parcelas pendentes conforme hoje_brasilia()
+                    PaymentRepository.cancel_pending_by_matricula_id(
+                        cursor,
+                        matricula_id,
+                        data_referencia=hoje
+                    )
 
-            logger.info(f"Matrícula id={matricula_id} e parcelas pendentes canceladas com sucesso pelo aluno_id={aluno_id}.")
-            return True, "Matrícula e parcelas pendentes canceladas com sucesso."
+            logger.info(
+                f"Matrícula id={matricula_id} cancelada com sucesso pelo aluno_id={aluno_id} "
+                f"(referência Brasília={hoje.isoformat()})."
+            )
+            return True, (
+                "Matrícula cancelada com sucesso. Cobranças futuras foram canceladas "
+                "e eventuais pendências vencidas foram preservadas no histórico."
+            )
         except Exception as e:
             logger.error(f"Erro transacional ao cancelar matrícula {matricula_id}: {e}", exc_info=True)
             if cls._is_testing():

@@ -6,6 +6,7 @@ from app.repositories.user_repository import UserRepository
 from app.services.academy_service import AcademyService
 from app.services.enrollment_service import EnrollmentService
 from app.services.payment_service import PaymentService
+from app.services.student_service import StudentService
 from app.models.payment import Pagamento
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ def contratar(plano_slug):
 
     # Verifica se já possui matrícula vigente (ativa ou pendente)
     matricula_atual = EnrollmentService.obter_matricula_atual(aluno.id)
-    if matricula_atual and matricula_atual.status in ("ativa", "pendente") and matricula_atual.data_fim >= date.today():
+    if matricula_atual and matricula_atual.esta_vigente():
         g._navbar_matricula_status = matricula_atual.status
         session.pop("pending_plan_slug", None)
         session.pop("pending_plan_user_id", None)
@@ -127,12 +128,15 @@ def minha_matricula():
     if matricula_atual:
         pagamentos = PaymentService.listar_pagamentos_por_matricula(matricula_atual.id)
 
+    resumo_financeiro = StudentService.resumir_pagamentos(pagamentos)
     historico = EnrollmentService.obter_historico_matriculas(aluno.id)
 
     return render_template(
         "minha_matricula.html",
         matricula=matricula_atual,
         pagamentos=pagamentos,
+        pagamentos_classificados=resumo_financeiro["pagamentos_classificados"],
+        resumo_financeiro=resumo_financeiro,
         historico=historico,
         aluno=aluno
     )

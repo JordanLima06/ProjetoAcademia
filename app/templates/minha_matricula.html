@@ -27,20 +27,35 @@
     letter-spacing: 0.5px;
     display: inline-block;
 }
-.status-ativa {
+.status-ativa,
+.status-pago,
+.status-em_dia {
     background-color: rgba(40, 167, 69, 0.2);
     color: #4cd964;
     border: 1px solid rgba(76, 217, 100, 0.3);
 }
-.status-cancelada {
-    background-color: rgba(220, 53, 69, 0.2);
-    color: #ff6b6b;
-    border: 1px solid rgba(255, 107, 107, 0.3);
+.status-cancelada,
+.status-atrasado {
+    background-color: rgba(220, 53, 69, 0.22);
+    color: #ff7b86;
+    border: 1px solid rgba(255, 107, 107, 0.45);
 }
 .status-pendente {
     background-color: rgba(255, 193, 7, 0.2);
     color: #ffc107;
-    border: 1px solid rgba(255, 193, 7, 0.3);
+    border: 1px solid rgba(255, 193, 7, 0.35);
+}
+.status-cancelado,
+.status-encerrada,
+.status-suspensa {
+    background-color: rgba(167, 178, 197, 0.16);
+    color: #c2ccdc;
+    border: 1px solid rgba(167, 178, 197, 0.35);
+}
+.status-estornado {
+    background-color: rgba(120, 169, 255, 0.2);
+    color: #9ec5ff;
+    border: 1px solid rgba(120, 169, 255, 0.4);
 }
 .badge-modalidade {
     background: rgba(23, 101, 237, 0.2);
@@ -157,14 +172,20 @@
                 <div class="col-md-3 col-6">
                     <div class="p-3 rounded" style="background: var(--card, #172238);">
                         <div class="small" style="color: var(--muted, #A7B2C5);">Data de Término</div>
-                        <div class="fw-bold fs-6 mt-1">{{ matricula.data_fim.strftime('%d/%m/%Y') if matricula.data_fim else '-' }}</div>
+                        <div class="fw-bold fs-6 mt-1">{{ matricula.data_fim.strftime('%d/%m/%Y') if matricula.data_fim else 'Sem término definido' }}</div>
                     </div>
                 </div>
                 <div class="col-md-3 col-6">
                     <div class="p-3 rounded" style="background: var(--card, #172238);">
                         <div class="small" style="color: var(--muted, #A7B2C5);">Condição Contratada</div>
                         <div class="fw-bold fs-6 mt-1">
-                            {{ matricula.quantidade_parcelas }}x de R$ {{ "%.2f"|format(matricula.valor_cobranca)|replace(".", ",") }}
+                            {% if matricula.tipo_cobranca == 'unico' %}
+                                R$ {{ "{:,.2f}".format(matricula.valor_total_contratado or matricula.valor_cobranca or 0)|replace(",", "X")|replace(".", ",")|replace("X", ".") }} à vista
+                            {% elif matricula.quantidade_parcelas and matricula.quantidade_parcelas > 1 %}
+                                {{ matricula.quantidade_parcelas }}x de R$ {{ "{:,.2f}".format(matricula.valor_cobranca or 0)|replace(",", "X")|replace(".", ",")|replace("X", ".") }}
+                            {% else %}
+                                R$ {{ "{:,.2f}".format(matricula.valor_cobranca or 0)|replace(",", "X")|replace(".", ",")|replace("X", ".") }} /mês
+                            {% endif %}
                         </div>
                     </div>
                 </div>
@@ -172,7 +193,7 @@
                     <div class="p-3 rounded" style="background: var(--card, #172238);">
                         <div class="small" style="color: var(--muted, #A7B2C5);">Valor Total</div>
                         <div class="fw-bold fs-6 mt-1" style="color: var(--light, #78A9FF);">
-                            R$ {{ "%.2f"|format(matricula.valor_total_contratado)|replace(".", ",") }}
+                            R$ {{ "{:,.2f}".format(matricula.valor_total_contratado or matricula.valor_cobranca or 0)|replace(",", "X")|replace(".", ",")|replace("X", ".") }}
                         </div>
                     </div>
                 </div>
@@ -206,15 +227,29 @@
 
         <!-- Card de Pagamentos Demonstrativos Registrados -->
         <div class="card-painel">
-            <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <h2 class="h5 fw-bold mb-0">Parcelas e Registros de Pagamento</h2>
-                <span class="badge bg-secondary">Simulação Demonstrativa</span>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    {% if resumo_financeiro %}
+                    <span class="status-badge status-{{ resumo_financeiro.situacao_financeira }} small">{{ resumo_financeiro.situacao_financeira_rotulo }}</span>
+                    {% endif %}
+                    <span class="badge bg-secondary">Simulação Demonstrativa</span>
+                </div>
             </div>
-            <p class="small text-muted mb-4" style="color: var(--text, #F5F7FA)!important;">
+            <p class="small text-muted mb-3" style="color: var(--text, #F5F7FA)!important;">
                 Registros gerados na tabela de pagamentos para controle demonstrativo de vencimentos.
             </p>
 
-            {% if pagamentos %}
+            {% if resumo_financeiro and resumo_financeiro.qtd_atrasadas > 0 %}
+            <div class="p-3 rounded mb-4" role="alert" style="background: rgba(220, 53, 69, 0.14); border: 1px solid rgba(255, 107, 107, 0.4); color: var(--text, #F5F7FA);">
+                <strong style="color: #ff7b86;">Cobranças vencidas:</strong>
+                {{ resumo_financeiro.qtd_atrasadas }} cobrança(s) em atraso totalizando
+                <strong>R$ {{ "%.2f"|format(resumo_financeiro.total_atrasado)|replace(".", ",") }}</strong>.
+                Total em aberto: <strong>R$ {{ "%.2f"|format(resumo_financeiro.total_em_aberto)|replace(".", ",") }}</strong>.
+            </div>
+            {% endif %}
+
+            {% if pagamentos_classificados %}
                 <div class="table-responsive">
                     <table class="tabela-pagamentos">
                         <thead>
@@ -227,7 +262,9 @@
                             </tr>
                         </thead>
                         <tbody>
-                            {% for p in pagamentos %}
+                            {% for item in pagamentos_classificados %}
+                            {% set p = item.pagamento %}
+                            {% set status_visivel = item.status_exibicao %}
                             <tr>
                                 <td class="fw-bold">{{ p.numero_parcela }} de {{ matricula.quantidade_parcelas }}</td>
                                 <td>{{ p.vencimento.strftime('%d/%m/%Y') if p.vencimento else '-' }}</td>
@@ -238,8 +275,8 @@
                                     <span class="text-uppercase small">{{ p.forma_pagamento|replace('_', ' ') }}</span>
                                 </td>
                                 <td>
-                                    <span class="status-badge status-{{ p.status }} small">
-                                        {{ p.status }}
+                                    <span class="status-badge status-{{ status_visivel }} small">
+                                        {{ status_visivel }}
                                     </span>
                                 </td>
                             </tr>

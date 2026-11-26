@@ -291,15 +291,16 @@ class StudentDashboardTestCase(unittest.TestCase):
         self.assertIn("A confirmação da nova senha não confere", res.get_data(as_text=True))
 
     def test_12_rejeicao_alteracao_senha_curta(self):
-        """Cenário 12: Rejeição quando a nova senha possui menos de 6 caracteres."""
+        """Cenário 12: Rejeição quando a nova senha possui menos de 8 caracteres (ex.: 5 e 7 caracteres)."""
         self._login_as(self.user_aluno)
-        res = self.client.post("/aluno/alterar-senha", data={
-            "senha_atual": "SenhaForte123",
-            "nova_senha": "12345",
-            "confirmar_senha": "12345"
-        }, follow_redirects=True)
-        self.assertEqual(res.status_code, 200)
-        self.assertIn("A nova senha deve possuir pelo menos 6 caracteres", res.get_data(as_text=True))
+        for senha_curta in ("12345", "1234567"):
+            res = self.client.post("/aluno/alterar-senha", data={
+                "senha_atual": "SenhaForte123",
+                "nova_senha": senha_curta,
+                "confirmar_senha": senha_curta
+            }, follow_redirects=True)
+            self.assertEqual(res.status_code, 200)
+            self.assertIn("A nova senha deve possuir pelo menos 8 caracteres", res.get_data(as_text=True))
 
     def test_13_rejeicao_alteracao_senha_identica_a_atual(self):
         """Cenário 13: Rejeição obrigatória quando a nova senha for idêntica à senha atual."""

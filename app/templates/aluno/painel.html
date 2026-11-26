@@ -34,7 +34,9 @@
     letter-spacing: 0.5px;
     display: inline-block;
 }
-.status-ativa {
+.status-ativa,
+.status-pago,
+.status-em_dia {
     background-color: rgba(40, 167, 69, 0.2);
     color: #4cd964;
     border: 1px solid rgba(76, 217, 100, 0.3);
@@ -42,7 +44,22 @@
 .status-pendente {
     background-color: rgba(255, 193, 7, 0.2);
     color: #ffc107;
-    border: 1px solid rgba(255, 193, 7, 0.3);
+    border: 1px solid rgba(255, 193, 7, 0.35);
+}
+.status-atrasado {
+    background-color: rgba(220, 53, 69, 0.22);
+    color: #ff7b86;
+    border: 1px solid rgba(255, 107, 107, 0.45);
+}
+.status-cancelado {
+    background-color: rgba(167, 178, 197, 0.16);
+    color: #c2ccdc;
+    border: 1px solid rgba(167, 178, 197, 0.35);
+}
+.status-estornado {
+    background-color: rgba(120, 169, 255, 0.2);
+    color: #9ec5ff;
+    border: 1px solid rgba(120, 169, 255, 0.4);
 }
 .badge-modalidade {
     background: rgba(23, 101, 237, 0.2);
@@ -147,7 +164,11 @@
                         <strong style="color: #4cd964;">Acesso Liberado para Treinos</strong>
                     </div>
                     <p class="mb-0 small text-muted" style="color: var(--text, #F5F7FA)!important;">
-                        Vigência: de <strong>{{ matricula.data_inicio.strftime('%d/%m/%Y') }}</strong> até <strong>{{ matricula.data_fim.strftime('%d/%m/%Y') }}</strong>.
+                        {% if matricula.data_fim %}
+                            Vigência: de <strong>{{ matricula.data_inicio.strftime('%d/%m/%Y') if matricula.data_inicio else '-' }}</strong> até <strong>{{ matricula.data_fim.strftime('%d/%m/%Y') }}</strong>.
+                        {% else %}
+                            Vigência: a partir de <strong>{{ matricula.data_inicio.strftime('%d/%m/%Y') if matricula.data_inicio else '-' }}</strong> (sem data de término definida).
+                        {% endif %}
                     </p>
                 </div>
 
@@ -215,51 +236,90 @@
     <!-- Seção 2: Resumo Financeiro Demonstrativo (apenas se houver matrícula) -->
     {% if matricula %}
     <section class="card-painel">
-        <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
             <h2 class="h5 fw-bold mb-0">Resumo de Pagamentos (Demonstrativo)</h2>
-            <span class="badge bg-secondary">Simulação</span>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="status-badge status-{{ situacao_financeira }}">{{ situacao_financeira_rotulo }}</span>
+                <span class="badge bg-secondary">Simulação</span>
+            </div>
         </div>
 
+        {% if qtd_atrasadas > 0 %}
+        <div class="p-3 rounded mb-4" role="alert" style="background: rgba(220, 53, 69, 0.14); border: 1px solid rgba(255, 107, 107, 0.4); color: var(--text, #F5F7FA);">
+            <strong style="color: #ff7b86;">Atenção financeira:</strong>
+            você possui <strong>{{ qtd_atrasadas }} cobrança(s) em atraso</strong>, totalizando
+            <strong>R$ {{ "%.2f"|format(total_atrasado)|replace(".", ",") }}</strong>.
+        </div>
+        {% endif %}
+
         <div class="row g-3">
-            <div class="col-md-4">
+            <div class="col-sm-6 col-lg-3">
                 <div class="stat-card">
                     <div class="small" style="color: var(--muted, #A7B2C5);">Próximo Vencimento</div>
                     <div class="h4 fw-bold mt-2" style="color: var(--light, #78A9FF);">
                         {% if proximo_vencimento %}
                             {{ proximo_vencimento.strftime('%d/%m/%Y') }}
+                        {% elif qtd_atrasadas > 0 %}
+                            Sem vencimento futuro
                         {% else %}
-                            Em dia / Sem pendências
+                            Sem pendências
                         {% endif %}
                     </div>
-                    <div class="small text-muted">
-                        {% if parcelas_pendentes %}
-                            {{ parcelas_pendentes|length }} parcela(s) pendente(s)
+                    <div class="small" style="color: var(--muted, #A7B2C5);">
+                        {% if qtd_a_vencer > 0 %}
+                            {{ qtd_a_vencer }} cobrança(s) a vencer
+                        {% elif qtd_atrasadas > 0 %}
+                            {{ qtd_atrasadas }} cobrança(s) vencida(s)
                         {% else %}
-                            Nenhuma parcela em aberto
+                            Nenhuma cobrança em aberto
                         {% endif %}
                     </div>
                 </div>
             </div>
 
-            <div class="col-md-4">
+            <div class="col-sm-6 col-lg-3">
                 <div class="stat-card">
-                    <div class="small" style="color: var(--muted, #A7B2C5);">Total Pendente</div>
+                    <div class="small" style="color: var(--muted, #A7B2C5);">Total Pendente (Em Aberto)</div>
                     <div class="h4 fw-bold mt-2 text-warning">
-                        R$ {{ "%.2f"|format(total_pendente)|replace(".", ",") }}
+                        R$ {{ "%.2f"|format(total_em_aberto)|replace(".", ",") }}
                     </div>
-                    <div class="small text-muted">
-                        {{ parcelas_pendentes|length }} de {{ pagamentos|length }} parcela(s)
+                    <div class="small" style="color: var(--muted, #A7B2C5);">
+                        {% if qtd_em_aberto > 0 %}
+                            {{ qtd_em_aberto }} cobrança(s) em aberto
+                        {% else %}
+                            Nenhuma cobrança em aberto
+                        {% endif %}
                     </div>
                 </div>
             </div>
 
-            <div class="col-md-4">
+            <div class="col-sm-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="small" style="color: var(--muted, #A7B2C5);">Cobranças Atrasadas</div>
+                    <div class="h4 fw-bold mt-2" style="color: {{ '#ff7b86' if qtd_atrasadas > 0 else 'var(--text, #F5F7FA)' }};">
+                        R$ {{ "%.2f"|format(total_atrasado)|replace(".", ",") }}
+                    </div>
+                    <div class="small" style="color: var(--muted, #A7B2C5);">
+                        {% if qtd_atrasadas > 0 %}
+                            {{ qtd_atrasadas }} cobrança(s) atrasada(s)
+                        {% else %}
+                            Nenhuma cobrança atrasada
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-sm-6 col-lg-3">
                 <div class="stat-card">
                     <div class="small" style="color: var(--muted, #A7B2C5);">Condição Contratada</div>
                     <div class="h4 fw-bold mt-2">
-                        {{ matricula.quantidade_parcelas or 1 }}x de R$ {{ "%.2f"|format(matricula.valor_cobranca or 0)|replace(".", ",") }}
+                        {% if matricula.tipo_cobranca == 'unico' %}
+                            R$ {{ "%.2f"|format(matricula.valor_total_contratado or matricula.valor_cobranca or 0)|replace(".", ",") }} à vista
+                        {% else %}
+                            {{ matricula.quantidade_parcelas or 1 }}x de R$ {{ "%.2f"|format(matricula.valor_cobranca or 0)|replace(".", ",") }}
+                        {% endif %}
                     </div>
-                    <div class="small text-muted">
+                    <div class="small" style="color: var(--muted, #A7B2C5);">
                         Total: R$ {{ "%.2f"|format(matricula.valor_total_contratado or 0)|replace(".", ",") }}
                     </div>
                 </div>

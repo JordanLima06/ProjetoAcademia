@@ -78,27 +78,36 @@ class CSRFAndSessionSecurityTestCase(unittest.TestCase):
     # -------------------------------------------------------------
 
     def test_01_post_sem_token_csrf_rejeitado_400(self):
-        """Valida que qualquer requisição POST sem token CSRF é rejeitada com HTTP 400 Bad Request."""
+        """Valida que qualquer requisição POST sem token CSRF é rejeitada com HTTP 400 e resposta amigável."""
         res = self.client.post("/login", data={
             "email": "rodrigo@teste.com",
             "senha": "SenhaInicial123"
         })
         self.assertEqual(res.status_code, 400)
-        self.assertIn("The CSRF token is missing", res.get_data(as_text=True))
+        html = res.get_data(as_text=True)
+        self.assertIn("Sessão ou formulário expirado", html)
+        self.assertIn("Atualize a página", html)
+        self.assertNotIn("The CSRF token is missing", html)
+        self.assertNotIn("Traceback", html)
 
     def test_02_post_com_token_csrf_invalido_rejeitado_400(self):
-        """Valida que requisição POST com token CSRF falso/adulterado é rejeitada com HTTP 400."""
+        """Valida que requisição POST com token CSRF falso/adulterado é rejeitada com HTTP 400 sem vazar detalhes."""
         # Inicializa a sessão do cliente visitando uma página
         self.client.get("/login")
 
         # Fornece token adulterado
+        forged_token = "token-forjado-e-invalido-12345"
         res = self.client.post("/login", data={
             "email": "rodrigo@teste.com",
             "senha": "SenhaInicial123",
-            "csrf_token": "token-forjado-e-invalido-12345"
+            "csrf_token": forged_token
         })
         self.assertEqual(res.status_code, 400)
-        self.assertIn("The CSRF token is invalid", res.get_data(as_text=True))
+        html = res.get_data(as_text=True)
+        self.assertIn("Sessão ou formulário expirado", html)
+        self.assertNotIn("The CSRF token is invalid", html)
+        self.assertNotIn(forged_token, html)
+        self.assertNotIn("Traceback", html)
 
     def test_03_post_com_token_csrf_valido_autentica_sucesso(self):
         """Valida que requisição POST com token CSRF legítimo é processada com sucesso."""
@@ -415,14 +424,17 @@ class CSRFAndSessionSecurityTestCase(unittest.TestCase):
     # -------------------------------------------------------------
 
     def test_17_logout_post_com_csrf_invalido_rejeitado_400(self):
-        """Valida que POST /logout com token CSRF adulterado/inválido retorna 400 e mantém sessão."""
+        """Valida que POST /logout com token CSRF adulterado/inválido retorna 400 amigável e mantém sessão."""
         self._login_client(self.client, self.user_aluno)
         # Garante sessão inicializada
         self.client.get("/aluno/painel")
 
-        res = self.client.post("/logout", data={"csrf_token": "token-falso-adulterado"})
+        forged_token = "token-falso-adulterado"
+        res = self.client.post("/logout", data={"csrf_token": forged_token})
         self.assertEqual(res.status_code, 400)
-        self.assertIn("The CSRF token is invalid", res.get_data(as_text=True))
+        html = res.get_data(as_text=True)
+        self.assertIn("Sessão ou formulário expirado", html)
+        self.assertNotIn(forged_token, html)
 
         # A sessão continua intacta
         with self.client.session_transaction() as sess:
@@ -519,6 +531,127 @@ class CSRFAndSessionSecurityTestCase(unittest.TestCase):
         self.assertFalse(DevelopmentConfig.SESSION_COOKIE_SECURE)
         self.assertTrue(ProductionConfig.SESSION_COOKIE_SECURE)
         self.assertTrue(TestingConfig.WTF_CSRF_ENABLED)
+
+    # -------------------------------------------------------------
+    # 6. TESTES DA ETAPA 1 — SECRET_KEY EM PRODUÇÃO, CSRFError,
+    #    SINCRONIZAÇÃO EM /redefinir-senha E REMOÇÃO DE 404 JS
+    # -------------------------------------------------------------
+
+    def test_23_producao_exige_secret_key_forte_e_bloqueia_fallback_dev(self):
+        """Valida que ProductionConfig rejeita SECRET_KEY ausente, vazia, curta ou padrão de dev sem vazar o valor."""
+        from unittest.mock import patch
+        from app.config import ProductionConfig, DEFAULT_DEV_SECRET_KEY
+
+        db_ok = "postgresql://user:pass@ep-prod.neon.tech/academia?sslmode=require"
+
+        # 1. Ausente / vazia / somente espaços
+        for invalida in ("", "   "):
+            with patch.dict("os.environ", {"DATABASE_URL": db_ok, "SECRET_KEY": invalida}, clear=False):
+                with self.assertRaises(RuntimeError) as ctx_err:
+                    create_app(ProductionConfig)
+                self.assertIn("SECRET_KEY não configurada", str(ctx_err.exception))
+
+        # 2. Chave padrão de desenvolvimento proibida em produção (e valor não é ecoado no erro)
+        with patch.dict("os.environ", {"DATABASE_URL": db_ok, "SECRET_KEY": DEFAULT_DEV_SECRET_KEY}, clear=False):
+            with self.assertRaises(RuntimeError) as ctx_err:
+                create_app(ProductionConfig)
+            msg = str(ctx_err.exception)
+            self.assertIn("chave padrão de desenvolvimento", msg)
+            self.assertNotIn(DEFAULT_DEV_SECRET_KEY, msg)
+
+        # 3. Placeholder do .env.example proibido
+        with patch.dict("os.environ", {"DATABASE_URL": db_ok, "SECRET_KEY": "altere-esta-chave-em-producao"}, clear=False):
+            with self.assertRaises(RuntimeError) as ctx_err:
+                create_app(ProductionConfig)
+            self.assertNotIn("altere-esta-chave-em-producao", str(ctx_err.exception))
+
+        # 4. Chave curta (< 32 caracteres) rejeitada sem vazar o valor
+        chave_curta = "segredo-muito-curto-123"
+        with patch.dict("os.environ", {"DATABASE_URL": db_ok, "SECRET_KEY": chave_curta}, clear=False):
+            with self.assertRaises(RuntimeError) as ctx_err:
+                create_app(ProductionConfig)
+            msg = str(ctx_err.exception)
+            self.assertIn("no mínimo 32 caracteres", msg)
+            self.assertNotIn(chave_curta, msg)
+
+        # 5. Chave forte válida (>= 32 chars) inicializa produção e sincroniza WTF_CSRF_SECRET_KEY
+        chave_forte = "prod-secret-key-fightacademy-9f8e7d6c5b4a3210abcdef"
+        with patch.dict("os.environ", {"DATABASE_URL": db_ok, "SECRET_KEY": chave_forte, "VERCEL": "1"}, clear=False):
+            app_prod = create_app(ProductionConfig)
+            self.assertEqual(app_prod.config["SECRET_KEY"], chave_forte)
+            self.assertEqual(app_prod.config["WTF_CSRF_SECRET_KEY"], chave_forte)
+
+    def test_24_handler_csrf_error_amigavel_html_json_e_logs_seguros(self):
+        """Valida handler CSRFError: HTTP 400, anti-cache, HTML/JSON amigáveis e logs sem tokens."""
+        token_falso = "token-secreto-adulterado-999999"
+
+        # 1. Resposta HTML amigável + verificação de logs sem token
+        with self.assertLogs("app", level="WARNING") as cm:
+            res_html = self.client.post(
+                "/login",
+                data={"email": "rodrigo@teste.com", "senha": "123", "csrf_token": token_falso},
+                headers={"Accept": "text/html"},
+            )
+        self.assertEqual(res_html.status_code, 400)
+        self.assertIn("no-store", res_html.headers.get("Cache-Control", ""))
+        body = res_html.get_data(as_text=True)
+        self.assertIn("Sessão ou formulário expirado", body)
+        self.assertIn("Atualize a página", body)
+        self.assertNotIn(token_falso, body)
+        self.assertNotIn("Traceback", body)
+
+        # Logs contêm rota/método, mas nunca o valor do token enviado
+        logs_joined = "\n".join(cm.output)
+        self.assertIn("POST", logs_joined)
+        self.assertIn("/login", logs_joined)
+        self.assertNotIn(token_falso, logs_joined)
+
+        # 2. Resposta JSON amigável quando Accept: application/json
+        res_json = self.client.post(
+            "/login",
+            data={"email": "rodrigo@teste.com", "senha": "123", "csrf_token": token_falso},
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(res_json.status_code, 400)
+        payload = res_json.get_json()
+        self.assertIsNotNone(payload)
+        self.assertIn("erro", payload)
+        self.assertNotIn(token_falso, payload["erro"])
+
+    def test_25_get_redefinir_senha_sincroniza_csrf_e_post_sem_csrf_retorna_400(self):
+        """Valida que GET /redefinir-senha/<token> sincroniza CSRF/Set-Cookie e POST sem CSRF retorna 400."""
+        novo_client = self.app.test_client()
+        res_get = novo_client.get("/redefinir-senha/token-exemplo-abc")
+        self.assertEqual(res_get.status_code, 200)
+        self.assertIn("no-store", res_get.headers.get("Cache-Control", ""))
+        self.assertTrue(res_get.headers.getlist("Set-Cookie"))
+
+        html = res_get.get_data(as_text=True)
+        self.assertIn('name="csrf_token"', html)
+
+        with novo_client.session_transaction() as sess:
+            self.assertIn("csrf_token", sess)
+            self.assertTrue(len(sess["csrf_token"]) > 0)
+
+        # POST sem CSRF continua protegido e rejeitado com 400
+        res_post = novo_client.post(
+            "/redefinir-senha/token-exemplo-abc",
+            data={"senha": "NovaSenha123!", "confirmar": "NovaSenha123!"},
+        )
+        self.assertEqual(res_post.status_code, 400)
+        self.assertIn("Sessão ou formulário expirado", res_post.get_data(as_text=True))
+
+    def test_26_templates_nao_referenciam_scripts_js_inexistentes(self):
+        """Garante que páginas renderizadas não referenciam js/script.js ou js/modalidades.js inexistentes."""
+        res_home = self.client.get("/")
+        self.assertEqual(res_home.status_code, 200)
+        self.assertNotIn("js/script.js", res_home.get_data(as_text=True))
+
+        res_mod = self.client.get("/modalidades")
+        self.assertEqual(res_mod.status_code, 200)
+        html_mod = res_mod.get_data(as_text=True)
+        self.assertNotIn("js/script.js", html_mod)
+        self.assertNotIn("js/modalidades.js", html_mod)
 
 
 if __name__ == "__main__":

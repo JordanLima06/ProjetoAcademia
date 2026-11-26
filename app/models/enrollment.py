@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Optional, List, Any
 from app.models.academy import Plano, Modalidade
 from app.models.user import Aluno
+from app.utils.datetime_utils import hoje_brasilia
 
 @dataclass
 class MatriculaModalidade:
@@ -50,7 +51,7 @@ class Matricula:
     aluno_id: int
     plano_id: int
     data_inicio: date
-    data_fim: date
+    data_fim: Optional[date] = None
     status: str = "ativa"
     opcao_pagamento_id: Optional[int] = None
     tipo_cobranca: Optional[str] = None
@@ -70,13 +71,49 @@ class Matricula:
     def __getitem__(self, item: str) -> Any:
         return getattr(self, item)
 
-    def is_ativa(self) -> bool:
-        """Verifica se a matrícula possui status 'ativa' e está dentro da vigência."""
-        hoje = date.today()
-        fim = self.data_fim
-        if isinstance(fim, str):
-            fim = date.fromisoformat(fim)
-        return self.status == "ativa" and fim >= hoje
+    @staticmethod
+    def _normalizar_data(valor: Any) -> Optional[date]:
+        """Normaliza valores date, datetime ou string ISO para date, preservando None."""
+        if valor is None:
+            return None
+        if isinstance(valor, datetime):
+            return valor.date()
+        if isinstance(valor, date):
+            return valor
+        if isinstance(valor, str) and valor.strip():
+            return date.fromisoformat(valor.strip())
+        return None
+
+    def esta_vigente(self, data_referencia: Optional[date] = None) -> bool:
+        """
+        Verifica se a matrícula está vigente (status 'ativa' ou 'pendente').
+        Trata explicitamente data_fim nula: sem data de término definida, a vigência
+        respeita o status real da matrícula sem considerá-la encerrada automaticamente.
+        """
+        if self.status not in ("ativa", "pendente"):
+            return False
+
+        fim = self._normalizar_data(self.data_fim)
+        if fim is None:
+            return True
+
+        hoje = data_referencia or hoje_brasilia()
+        return fim >= hoje
+
+    def is_ativa(self, data_referencia: Optional[date] = None) -> bool:
+        """
+        Verifica se a matrícula possui status 'ativa' e está dentro da vigência.
+        Trata explicitamente data_fim nula respeitando o status real da matrícula.
+        """
+        if self.status != "ativa":
+            return False
+
+        fim = self._normalizar_data(self.data_fim)
+        if fim is None:
+            return True
+
+        hoje = data_referencia or hoje_brasilia()
+        return fim >= hoje
 
     def to_dict(self):
         return {

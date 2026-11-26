@@ -177,22 +177,31 @@
                                 {% if op.quantidade_parcelas and op.quantidade_parcelas > 1 %}
                                     {{ op.quantidade_parcelas }}x sem juros no cartão de crédito
                                     {% if op.valor_total_contratado %}
-                                        (Total de R$ {{ "%.2f"|format(op.valor_total_contratado)|replace(".", ",") }})
+                                        (Total de R$ {{ "{:,.2f}".format(op.valor_total_contratado)|replace(",", "X")|replace(".", ",")|replace("X", ".") }})
+                                    {% endif %}
+                                {% elif op.tipo_cobranca == 'unico' or op.periodicidade == 'unica' %}
+                                    Pagamento único à vista
+                                    {% if op.valor_total_contratado %}
+                                        - Total: R$ {{ "{:,.2f}".format(op.valor_total_contratado)|replace(",", "X")|replace(".", ",")|replace("X", ".") }}
+                                    {% else %}
+                                        - R$ {{ "{:,.2f}".format(op.valor_cobranca)|replace(",", "X")|replace(".", ",")|replace("X", ".") }}
                                     {% endif %}
                                 {% else %}
                                     Cobrança {{ op.periodicidade }}
                                     {% if op.valor_total_contratado %}
-                                        - Total: R$ {{ "%.2f"|format(op.valor_total_contratado)|replace(".", ",") }}
+                                        - Total: R$ {{ "{:,.2f}".format(op.valor_total_contratado)|replace(",", "X")|replace(".", ",")|replace("X", ".") }}
                                     {% else %}
-                                        - R$ {{ "%.2f"|format(op.valor_cobranca)|replace(".", ",") }}
+                                        - R$ {{ "{:,.2f}".format(op.valor_cobranca)|replace(",", "X")|replace(".", ",")|replace("X", ".") }}
                                     {% endif %}
                                 {% endif %}
                             </div>
                         </div>
                         <div class="text-end fw-bold" style="color: var(--light, #78A9FF); font-size: 1.15rem;">
-                            R$ {{ "%.2f"|format(op.valor_cobranca)|replace(".", ",") }}
+                            R$ {{ "{:,.2f}".format(op.valor_cobranca)|replace(",", "X")|replace(".", ",")|replace("X", ".") }}
                             {% if op.quantidade_parcelas and op.quantidade_parcelas > 1 %}
                                 <span class="small" style="font-size: 0.75rem; color: var(--muted, #A7B2C5);">/parc</span>
+                            {% elif op.tipo_cobranca == 'unico' or op.periodicidade == 'unica' %}
+                                <span class="small" style="font-size: 0.75rem; color: var(--muted, #A7B2C5);">à vista</span>
                             {% else %}
                                 <span class="small" style="font-size: 0.75rem; color: var(--muted, #A7B2C5);">/mês</span>
                             {% endif %}

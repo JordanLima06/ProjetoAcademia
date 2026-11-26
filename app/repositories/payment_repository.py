@@ -5,6 +5,7 @@ from decimal import Decimal
 from flask import current_app, has_app_context
 from app.db import get_db_connection
 from app.models.payment import Pagamento
+from app.utils.datetime_utils import hoje_brasilia
 
 logger = logging.getLogger(__name__)
 
@@ -106,27 +107,44 @@ class PaymentRepository:
         return resultados
 
     @classmethod
-    def cancel_pending_by_matricula_id(cls, cursor, matricula_id: int) -> int:
+    def cancel_pending_by_matricula_id(
+        cls,
+        cursor,
+        matricula_id: int,
+        data_referencia: Optional[date] = None
+    ) -> int:
         """
-        Atualiza o status de todas as parcelas pendentes vinculadas à matrícula para 'cancelado'.
-        Preserva rigorosamente parcelas com qualquer outro status (ex.: pago, falhou, estornado).
+        Processa as parcelas pendentes da matrícula durante o cancelamento (Alternativa A),
+        utilizando exclusivamente a data local de Brasília (hoje_brasilia()):
+        - pendente com vencimento >= hoje_brasilia(): alterado para 'cancelado'.
+        - pendente com vencimento < hoje_brasilia(): alterado para 'atrasado'.
+        - atrasado, pago, cancelado e estornado: integralmente preservados.
+        Não remove registros nem altera histórico financeiro.
         Retorna a quantidade de parcelas atualizadas.
         """
         if not matricula_id:
             return 0
 
+        hoje = data_referencia or hoje_brasilia()
+
         if cursor is not None:
             cursor.execute(
                 """
                 UPDATE pagamentos
-                SET status = 'cancelado'
+                SET status = CASE
+                    WHEN vencimento >= %s THEN 'cancelado'
+                    ELSE 'atrasado'
+                END
                 WHERE matricula_id = %s
-                AND status = 'pendente'
+                  AND status = 'pendente'
                 """,
-                (matricula_id,)
+                (hoje, matricula_id)
             )
             afetados = cursor.rowcount
-            logger.info(f"{afetados} pagamentos pendentes da matrícula id={matricula_id} foram atualizados para 'cancelado'.")
+            logger.info(
+                f"{afetados} pagamentos pendentes da matrícula id={matricula_id} foram atualizados no cancelamento "
+                f"(data de referência Brasília={hoje.isoformat()})."
+            )
             return afetados
 
         # Fallback de teste em memória
@@ -134,7 +152,16 @@ class PaymentRepository:
             afetados = 0
             for p in cls._TEST_PAGAMENTOS.values():
                 if p.matricula_id == matricula_id and p.status == "pendente":
-                    p.status = "cancelado"
+                    venc = p.vencimento
+                    if isinstance(venc, datetime):
+                        venc = venc.date()
+                    elif isinstance(venc, str):
+                        venc = date.fromisoformat(venc)
+
+                    if venc is not None and venc < hoje:
+                        p.status = "atrasado"
+                    else:
+                        p.status = "cancelado"
                     afetados += 1
             return afetados
 

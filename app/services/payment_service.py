@@ -98,9 +98,23 @@ class PaymentService:
         return PaymentRepository.create_many_transactional(cursor, parcelas)
 
     @classmethod
-    def cancelar_parcelas_pendentes_transacional(cls, cursor, matricula_id: int) -> int:
-        """Cancela todas as parcelas pendentes vinculadas à matrícula dentro do cursor transacional."""
-        return PaymentRepository.cancel_pending_by_matricula_id(cursor, matricula_id)
+    def cancelar_parcelas_pendentes_transacional(
+        cls,
+        cursor,
+        matricula_id: int,
+        data_referencia: Optional[date] = None
+    ) -> int:
+        """
+        Processa parcelas pendentes da matrícula no cancelamento dentro do cursor transacional:
+        - vencimento >= hoje_brasilia() -> 'cancelado'
+        - vencimento < hoje_brasilia() -> 'atrasado'
+        Demais status (atrasado, pago, cancelado, estornado) são preservados.
+        """
+        return PaymentRepository.cancel_pending_by_matricula_id(
+            cursor,
+            matricula_id,
+            data_referencia=data_referencia
+        )
 
     @classmethod
     def listar_pagamentos_por_matricula(cls, matricula_id: int) -> List[Pagamento]:

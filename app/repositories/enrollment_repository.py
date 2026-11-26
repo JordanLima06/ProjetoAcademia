@@ -7,6 +7,7 @@ from app.db import get_db_connection
 from app.models.enrollment import Matricula, MatriculaModalidade
 from app.models.academy import Modalidade
 from app.repositories.modality_repository import ModalityRepository
+from app.utils.datetime_utils import hoje_brasilia
 
 logger = logging.getLogger(__name__)
 
@@ -137,20 +138,26 @@ class EnrollmentRepository:
     def find_active_by_aluno_id(cls, aluno_id: int) -> Optional[Matricula]:
         """
         Busca a matrícula ativa e vigente de um aluno.
-        Garante que data_fim seja maior ou igual à data atual (CURRENT_DATE) e status seja 'ativa'.
+        Considera a data atual de Brasília (America/Sao_Paulo) e trata explicitamente data_fim nula.
         """
         if not aluno_id:
             return None
 
+        hoje = hoje_brasilia()
         conn = get_db_connection()
         if not conn:
             logger.error(f"Falha de conexão com PostgreSQL ao buscar matrícula ativa para aluno id {aluno_id}.")
             if cls._is_testing():
-                hoje = date.today()
-                for mat in cls._TEST_MATRICULAS.values():
-                    if mat.aluno_id == aluno_id and mat.status == "ativa" and mat.data_fim >= hoje:
+                candidatos = [
+                    mat for mat in cls._TEST_MATRICULAS.values()
+                    if mat.aluno_id == aluno_id and mat.is_ativa(hoje)
+                ]
+                if candidatos:
+                    candidatos.sort(key=lambda m: -(m.id or 0))
+                    mat = candidatos[0]
+                    if not mat.modalidades:
                         mat.modalidades = cls.get_modalities_by_matricula_id(mat.id)
-                        return mat
+                    return mat
                 return None
             return None
 
@@ -162,11 +169,13 @@ class EnrollmentRepository:
                            opcao_pagamento_id, tipo_cobranca, valor_cobranca,
                            valor_total_contratado, quantidade_parcelas, criado_em
                     FROM matriculas
-                    WHERE aluno_id = %s AND status = 'ativa' AND data_fim >= CURRENT_DATE
+                    WHERE aluno_id = %s
+                      AND status = 'ativa'
+                      AND (data_fim IS NULL OR data_fim >= %s)
                     ORDER BY id DESC
                     LIMIT 1
                     """,
-                    (aluno_id,)
+                    (aluno_id, hoje)
                 )
                 row = cursor.fetchone()
                 if not row:
@@ -178,11 +187,16 @@ class EnrollmentRepository:
         except Exception as e:
             logger.error(f"Erro ao buscar matrícula ativa para aluno {aluno_id} no PostgreSQL: {e}", exc_info=True)
             if cls._is_testing():
-                hoje = date.today()
-                for mat in cls._TEST_MATRICULAS.values():
-                    if mat.aluno_id == aluno_id and mat.status == "ativa" and mat.data_fim >= hoje:
+                candidatos = [
+                    mat for mat in cls._TEST_MATRICULAS.values()
+                    if mat.aluno_id == aluno_id and mat.is_ativa(hoje)
+                ]
+                if candidatos:
+                    candidatos.sort(key=lambda m: -(m.id or 0))
+                    mat = candidatos[0]
+                    if not mat.modalidades:
                         mat.modalidades = cls.get_modalities_by_matricula_id(mat.id)
-                        return mat
+                    return mat
                 return None
             return None
 
@@ -192,19 +206,19 @@ class EnrollmentRepository:
         Busca a matrícula atual vigente de um aluno, priorizando:
         1. Matrícula com status 'ativa'.
         2. Matrícula com status 'pendente'.
-        Garante que data_fim seja maior ou igual à data atual (CURRENT_DATE).
+        Considera a data atual de Brasília (America/Sao_Paulo) e trata explicitamente data_fim nula.
         """
         if not aluno_id:
             return None
 
+        hoje = hoje_brasilia()
         conn = get_db_connection()
         if not conn:
             logger.error(f"Falha de conexão com PostgreSQL ao buscar matrícula atual para aluno id {aluno_id}.")
             if cls._is_testing():
-                hoje = date.today()
                 candidatos = [
                     m for m in cls._TEST_MATRICULAS.values()
-                    if m.aluno_id == aluno_id and m.status in ("ativa", "pendente") and m.data_fim >= hoje
+                    if m.aluno_id == aluno_id and m.esta_vigente(hoje)
                 ]
                 if candidatos:
                     candidatos.sort(key=lambda m: (0 if m.status == "ativa" else 1, -(m.id or 0)))
@@ -223,11 +237,13 @@ class EnrollmentRepository:
                            opcao_pagamento_id, tipo_cobranca, valor_cobranca,
                            valor_total_contratado, quantidade_parcelas, criado_em
                     FROM matriculas
-                    WHERE aluno_id = %s AND status IN ('ativa', 'pendente') AND data_fim >= CURRENT_DATE
+                    WHERE aluno_id = %s
+                      AND status IN ('ativa', 'pendente')
+                      AND (data_fim IS NULL OR data_fim >= %s)
                     ORDER BY CASE WHEN status = 'ativa' THEN 1 ELSE 2 END, id DESC
                     LIMIT 1
                     """,
-                    (aluno_id,)
+                    (aluno_id, hoje)
                 )
                 row = cursor.fetchone()
                 if not row:
@@ -239,10 +255,9 @@ class EnrollmentRepository:
         except Exception as e:
             logger.error(f"Erro ao buscar matrícula atual para aluno {aluno_id} no PostgreSQL: {e}", exc_info=True)
             if cls._is_testing():
-                hoje = date.today()
                 candidatos = [
                     m for m in cls._TEST_MATRICULAS.values()
-                    if m.aluno_id == aluno_id and m.status in ("ativa", "pendente") and m.data_fim >= hoje
+                    if m.aluno_id == aluno_id and m.esta_vigente(hoje)
                 ]
                 if candidatos:
                     candidatos.sort(key=lambda m: (0 if m.status == "ativa" else 1, -(m.id or 0)))
@@ -256,27 +271,32 @@ class EnrollmentRepository:
     def lock_student_and_check_existing_matricula(cls, cursor, aluno_id: int) -> Optional[Matricula]:
         """
         Bloqueia a linha do aluno na tabela 'alunos' (SELECT ... FOR UPDATE) para garantir
-        serialização estrita contra concorrência e verifica se já existe matrícula 'ativa' ou 'pendente'.
+        serialização estrita contra concorrência e verifica se já existe matrícula 'ativa' ou 'pendente'
+        vigente (considerando data atual de Brasília e tratando data_fim nula).
         Retorna a matrícula existente se houver, ou None se livre para contratação.
         """
         if not aluno_id:
             return None
 
+        hoje = hoje_brasilia()
+
         # 1. Bloqueio transacional por aluno via PostgreSQL
         cursor.execute("SELECT id FROM alunos WHERE id = %s FOR UPDATE", (aluno_id,))
 
-        # 2. Verificação de matrícula ativa ou pendente
+        # 2. Verificação de matrícula ativa ou pendente vigente (inclui data_fim NULL)
         cursor.execute(
             """
             SELECT id, aluno_id, plano_id, data_inicio, data_fim, status,
                    opcao_pagamento_id, tipo_cobranca, valor_cobranca,
                    valor_total_contratado, quantidade_parcelas, criado_em
             FROM matriculas
-            WHERE aluno_id = %s AND status IN ('ativa', 'pendente') AND data_fim >= CURRENT_DATE
+            WHERE aluno_id = %s
+              AND status IN ('ativa', 'pendente')
+              AND (data_fim IS NULL OR data_fim >= %s)
             ORDER BY CASE WHEN status = 'ativa' THEN 1 ELSE 2 END, id DESC
             LIMIT 1
             """,
-            (aluno_id,)
+            (aluno_id, hoje)
         )
         row = cursor.fetchone()
         if not row:
