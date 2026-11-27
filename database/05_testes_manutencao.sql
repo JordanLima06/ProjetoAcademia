@@ -1,0 +1,63 @@
+-- =====================================================
+-- FightAcademy - TESTES E MANUTENCAO
+-- ATENCAO: este arquivo NAO faz parte da instalacao inicial.
+-- Leia cada bloco e execute somente quando necessario.
+-- Alguns comandos alteram ou apagam dados.
+-- =====================================================
+
+-- 1. TESTE TRANSACIONAL DO TRIGGER (NAO PERSISTE ALTERACOES)
+-- Ajuste o ID para um pagamento de teste de uma matricula ativa
+-- de plano mensal recorrente. Execute o bloco inteiro.
+--
+-- BEGIN;
+-- UPDATE pagamentos
+-- SET status = 'pago',
+--     pagamento_data = CURRENT_TIMESTAMP,
+--     forma_pagamento = 'pix'
+-- WHERE id = 1;
+--
+-- SELECT id, matricula_id, numero_parcela, valor, vencimento, status
+-- FROM pagamentos
+-- WHERE matricula_id = (SELECT matricula_id FROM pagamentos WHERE id = 1)
+-- ORDER BY numero_parcela;
+-- ROLLBACK;
+
+-- 2. ALTERAR MANUALMENTE UM PAGAMENTO PARA PAGO
+-- O CHECK exige pagamento_data e forma_pagamento quando status = 'pago'.
+-- O trigger pode gerar a proxima cobranca se a matricula for elegivel.
+-- Troque o ID pelo pagamento correto. Execute apenas quando quiser persistir.
+--
+-- UPDATE pagamentos
+-- SET status = 'pago',
+--     pagamento_data = CURRENT_TIMESTAMP,
+--     forma_pagamento = 'pix'
+-- WHERE id = 1;
+
+-- 3. Outros exemplos de alteracao manual (execute separadamente).
+-- Para voltar para pendente, limpe os campos obrigatorios de pagamento:
+--
+-- UPDATE pagamentos
+-- SET status = 'pendente',
+--     pagamento_data = NULL,
+--     forma_pagamento = NULL
+-- WHERE id = 1;
+--
+-- UPDATE pagamentos
+-- SET status = 'atrasado'
+-- WHERE id = 1;
+--
+-- UPDATE pagamentos
+-- SET status = 'cancelado'
+-- WHERE id = 1;
+
+-- 4. Conferir um pagamento especifico
+-- SELECT id, matricula_id, numero_parcela, status,
+--        pagamento_data, forma_pagamento
+-- FROM pagamentos
+-- WHERE id = 1;
+
+-- 5. LIMPEZA TOTAL DE DADOS DE USUARIOS E TABELAS DEPENDENTES
+-- PERIGO: TRUNCATE CASCADE apaga registros relacionados e reinicia
+-- a identidade. NAO execute em banco com dados que deseja preservar.
+--
+-- TRUNCATE TABLE usuarios RESTART IDENTITY CASCADE;
