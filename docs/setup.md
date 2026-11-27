@@ -1,4 +1,4 @@
-﻿# Guia de Configuração e Execução — FightAcademy
+# Guia de Configuração e Execução — FightAcademy
 
 Instruções para configurar variáveis de ambiente, executar o projeto localmente, configurar o deploy em produção (Vercel + Neon) e rodar a suíte de testes automatizados.
 
